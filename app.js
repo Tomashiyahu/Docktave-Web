@@ -5,7 +5,7 @@ import { FluidView } from './fluid.js';
 import { Piano, KeyFinder } from './piano.js';
 import { ICONS } from './icons.js';
 
-export const VERSION = '0.1';
+export const VERSION = '0.2';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -114,6 +114,9 @@ const els = {
   sound: document.getElementById('sound'),
   soundName: document.getElementById('soundName'),
   safe: document.getElementById('safeProbe'),
+  tip: document.getElementById('tip'),
+  diag: document.getElementById('diag'),
+  keyPill: document.getElementById('keyPill'),
   pulse: document.getElementById('pulse'),
 };
 
@@ -344,7 +347,15 @@ function render() {
   }
   const level = t0Level();
   els.pulse.style.opacity = (0.25 + 0.75 * level).toFixed(3);
+  // the dot shows what the microphone hears
+  if (micOn && now() - frameAt < 0.3 && frame.inputDb !== undefined) {
+    const lit = clamp01((frame.inputDb + 70) / 45);
+    els.micDot.style.transform = `scale(${(1 + 0.6 * lit).toFixed(3)})`;
+    els.micDot.style.opacity = (0.45 + 0.55 * lit).toFixed(3);
+  }
+  if (++diagTick % 10 === 0) updateDiag();
 }
+let diagTick = 0;
 function t0Level() { return Math.min(1, fluid.state.level * 1.4); }
 
 // ---------------------------------------------------------------- the piano under the fingers
@@ -446,44 +457,120 @@ async function keepAwake() {
 
 // ---------------------------------------------------------------- microphone
 
+let micStream = null, micSource = null, analyzerNode = null;
+
+/// The order matters on iOS. Declaring "play and record" first, then taking the microphone, and only then
+/// starting the audio engine, keeps the page from ever claiming the speaker as a music player (that is
+/// what paused Apple Music): a recording session mixes with other apps' music.
+function setSessionType() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) { /* older Safari */ }
+}
+
+async function openMic() {
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+  });
+}
+
+function connectMic(stream) {
+  if (micSource) { try { micSource.disconnect(); } catch (e) { /* gone */ } }
+  micStream = stream;
+  micSource = ctx.createMediaStreamSource(stream);
+  micSource.connect(analyzerNode);
+  const track = stream.getAudioTracks()[0];
+  if (track) {
+    track.addEventListener('ended', () => { micOn = false; updateHud(); });
+    track.addEventListener('mute', () => updateHud());
+    track.addEventListener('unmute', () => updateHud());
+  }
+  micOn = true;
+}
+
+/// Back from the background: iOS ends the microphone of a hidden page, so it is taken again.
+async function reviveMic() {
+  if (!ctx || !analyzerNode) return;
+  const track = micStream && micStream.getAudioTracks()[0];
+  if (track && track.readyState === 'live') return;
+  try {
+    setSessionType();
+    connectMic(await openMic());
+    showTip(true);
+  } catch (e) { micOn = false; }
+  updateHud();
+}
+
 async function startAudio() {
+  setSessionType();
+  let stream = null;
+  try { stream = await openMic(); } catch (err) { console.warn('microphone', err); }
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
   await ctx.resume();
   piano = new Piano(ctx);
   updateSound();
-  try {
-    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
-  } catch (e) { /* older Safari */ }
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
+  if (stream) {
+    try {
+      await ctx.audioWorklet.addModule('analyzer-worklet.js');
+      analyzerNode = new AudioWorkletNode(ctx, 'docktave-analyzer', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      analyzerNode.connect(mute).connect(ctx.destination);
+      analyzerNode.port.onmessage = (m) => {
+        const d = m.data;
+        if (d.type === 'beat') { const t = now(); queue.push({ t, kind: d.kind, strength: d.strength }); lastBeatAt = t; beatCount[d.kind]++; }
+        else if (d.type === 'frame') { frame = d; frameAt = now(); }
+      };
+      connectMic(stream);
+    } catch (err) {
+      console.warn('analyzer', err);
+      micOn = false;
+    }
+  }
+  if (navigator.audioSession) {
+    navigator.audioSession.addEventListener('statechange', () => {
+      if (navigator.audioSession.state !== 'interrupted' && ctx.state !== 'running') ctx.resume();
+      updateHud();
     });
-    await ctx.audioWorklet.addModule('analyzer-worklet.js');
-    const src = ctx.createMediaStreamSource(stream);
-    const node = new AudioWorkletNode(ctx, 'docktave-analyzer', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-    const mute = ctx.createGain();
-    mute.gain.value = 0;
-    src.connect(node).connect(mute).connect(ctx.destination);
-    node.port.onmessage = (m) => {
-      const d = m.data;
-      if (d.type === 'beat') { const t = now(); queue.push({ t, kind: d.kind, strength: d.strength }); lastBeatAt = t; }
-      else if (d.type === 'frame') { frame = d; frameAt = now(); }
-    };
-    micOn = true;
-  } catch (err) {
-    console.warn('microphone', err);
-    micOn = false;
   }
   updateHud();
 }
 
+/// If the music stopped when the microphone opened: it can be resumed from Control Center, and
+/// Docktave keeps listening. (Leaving for the Music app would hide the page, and iOS ends its microphone.)
+let tipTimer = 0;
+function showTip(again) {
+  if (!micOn || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
+  els.tip.textContent = again
+    ? 'Listening again. If the music paused, resume it from Control Center.'
+    : 'Music paused? Swipe down to Control Center and press ▶︎. Docktave keeps listening.';
+  els.tip.classList.add('show');
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => els.tip.classList.remove('show'), 9000);
+}
+
 // ---------------------------------------------------------------- HUD
 
+let showDiag = false;
 function updateHud() {
-  els.micDot.className = micOn ? 'dot on' : 'dot off';
+  const track = micStream && micStream.getAudioTracks()[0];
+  const live = micOn && track && track.readyState === 'live' && !track.muted;
+  els.micDot.className = live ? 'dot on' : 'dot off';
   if (!micOn) els.keyLabel.textContent = 'No microphone · tap the icons';
+  else if (!live) els.keyLabel.textContent = 'Microphone paused';
   else els.keyLabel.textContent = key ? KeyFinder.name(key) : 'Listening…';
 }
+function updateDiag() {
+  if (!showDiag) return;
+  const f = frame, ok = now() - frameAt < 0.3;
+  const track = micStream && micStream.getAudioTracks()[0];
+  const sess = navigator.audioSession ? `${navigator.audioSession.type}/${navigator.audioSession.state}` : 'n/a';
+  els.diag.textContent = [
+    `mic ${ok && f.inputDb !== undefined ? f.inputDb.toFixed(0) : '–'} dB · room ${ok && f.floorDb !== undefined ? f.floorDb.toFixed(0) : '–'} dB · ${ok && f.silent ? 'quiet' : 'music'}`,
+    `level ${(+(f.level || 0)).toFixed(2)} · magnet ${(+(f.magnet || 0)).toFixed(2)} · beats ${beatCount.join('/')}`,
+    `track ${track ? track.readyState + (track.muted ? ' muted' : '') : 'none'} · audio ${ctx ? ctx.state : '–'} · session ${sess}`,
+    `v${VERSION}`,
+  ].join('\n');
+}
+const beatCount = [0, 0, 0, 0];
 function updateSound() {
   if (piano) els.soundName.textContent = piano.sound.name;
 }
@@ -519,6 +606,7 @@ async function start() {
   keepAwake();
   els.start.classList.add('gone');
   running = true;
+  showTip(false);
   // the start: a wave rises through the liquid and ejects the icons into the dance
   fluid.sweepUp();
   const t0 = now();
@@ -526,6 +614,11 @@ async function start() {
 }
 
 els.startButton.addEventListener('click', start);
+els.keyPill.addEventListener('click', () => {
+  showDiag = !showDiag;
+  els.diag.classList.toggle('show', showDiag);
+  updateDiag();
+});
 els.sound.addEventListener('click', () => {
   if (!piano) return;
   const s = piano.step(1);
@@ -540,7 +633,7 @@ window.addEventListener('resize', layout);
 window.addEventListener('orientationchange', () => setTimeout(layout, 200));
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    if (running) keepAwake();
+    if (running) { keepAwake(); reviveMic(); }
     if (ctx && ctx.state !== 'running') ctx.resume();
   } else {
     for (const id of [...touches.keys()]) release(id);
@@ -550,7 +643,7 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
-  els.hint.textContent = 'For full screen: Share → Add to Home Screen';
+  els.hint.innerHTML = 'For full screen, without Safari’s bars: <b>Share → Add to Home Screen</b>, then open Docktave from the Home Screen.';
 }
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {

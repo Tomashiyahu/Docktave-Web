@@ -6,7 +6,9 @@
 
 const SPEC_COUNT = 24;
 const FB_COUNT = 9;
-const FB_CENTERS = [55, 110, 220, 440, 880, 1760, 3520, 8000, 13000];
+// Through a microphone (a phone or laptop speaker, a room) there is almost nothing below ~80 Hz: the low
+// bands start higher than on the Mac's clean digital tap, so the kick and bass are heard where they really are.
+const FB_CENTERS = [90, 150, 250, 440, 880, 1760, 3520, 8000, 13000];
 const GAPS = [0.105, 0.090, 0.075, 0.055];
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
@@ -34,7 +36,7 @@ class FilterBank {
   constructor(rate) {
     const coef = (s) => 1 - Math.exp(-1 / (s * rate));
     const nyquistSafe = rate * 0.45;
-    this.filters = [Biquad.lowpass(120, 0.707, rate), Biquad.lowpass(120, 0.707, rate)];
+    this.filters = [Biquad.lowpass(170, 0.707, rate), Biquad.lowpass(170, 0.707, rate)];
     this.attack = [coef(0.003)];
     this.release = [coef(0.120)];
     FB_CENTERS.forEach((f, i) => {
@@ -154,7 +156,7 @@ class BeatAnalyzer {
     // turn room noise into beats. (The Mac tap was a clean digital signal.)
     this.shortMS = 1e-8;
     this.noiseFloor = 1e-3;
-    this.floorRise = Math.exp(Math.log(1.4125) / (rate * 4));   // +3 dB per 4 s at most
+    this.floorRise = Math.exp(Math.log(1.4125) / (rate * 20));  // +3 dB per 20 s at most
     this.shortCoef = 1 - Math.exp(-1 / (rate * 0.4));
 
     this.ring = new Float64Array(n);
@@ -174,7 +176,7 @@ class BeatAnalyzer {
     const specLo = 45, specHi = 14000;
     for (let i = 0; i < n / 2; i++) {
       const hz = i * rate / n;
-      if (hz >= 40 && hz <= 12000) this.binBand[i] = Math.min(11, Math.floor(12 * Math.log(hz / 40) / Math.log(12000 / 40)));
+      if (hz >= 70 && hz <= 12000) this.binBand[i] = Math.min(11, Math.floor(12 * Math.log(hz / 70) / Math.log(12000 / 70)));
       if (hz >= specLo && hz <= specHi) this.specBin[i] = Math.min(SPEC_COUNT - 1, Math.floor(SPEC_COUNT * Math.log(hz / specLo) / Math.log(specHi / specLo)));
       if (hz >= 200 && hz <= 2500) { const midi = Math.round(12 * Math.log2(hz / 440) + 69); this.binPitch[i] = ((midi % 12) + 12) % 12; }
     }
@@ -214,9 +216,11 @@ class BeatAnalyzer {
     const loud = Math.sqrt(this.meanSquare);
     // silent: below -60 dBFS, or within ~8 dB of the room's own noise (capped at -40 dBFS, so steady music
     // never counts as "the room")
-    this.rawSilent = loud < Math.min(0.01, Math.max(1e-3, this.noiseFloor * 2.5));
+    // silent: below -70 dBFS, or within ~6 dB of the room's own noise. The room's part is capped at -54 dBFS:
+    // a raw phone microphone (no automatic gain) hears music in the room quietly, often below -40 dBFS.
+    this.rawSilent = loud < Math.max(3e-4, Math.min(0.002, this.noiseFloor * 2));
     if (!this.rawSilent) {
-      const target = Math.min(40, Math.max(0.05, 0.12 / loud));
+      const target = Math.min(120, Math.max(0.05, 0.12 / loud));
       this.normGain += (target - this.normGain) * this.gainGlide;
     }
     const v = Math.max(-4, Math.min(4, x * this.normGain));
@@ -367,6 +371,8 @@ class BeatAnalyzer {
       spec: Array.from(this.spec),
       chroma: Array.from(this.chroma),
       loudness: this.rawSilent ? 0 : Math.sqrt(this.meanSquare),
+      inputDb: 20 * Math.log10(Math.sqrt(this.shortMS) + 1e-9),
+      floorDb: 20 * Math.log10(this.noiseFloor + 1e-9),
       silent: this.rawSilent,
     });
   }
