@@ -405,3 +405,68 @@ class AnalyzerProcessor extends AudioWorkletProcessor {
 }
 
 registerProcessor('docktave-analyzer', AnalyzerProcessor);
+
+// ---------------------------------------------------------------------------------------------
+// The player: plays decoded radio audio handed over from the page (the page fetches and decodes the
+// stream itself, because Safari gives Web Audio nothing from a live stream played by an <audio> element).
+// A small jitter buffer: it starts when `target` seconds are queued, and goes quiet (and refills) if the
+// network falls behind.
+class PlayerProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.q = [];
+    this.off = 0;
+    this.buffered = 0;
+    this.started = false;
+    this.target = Math.round(sampleRate * 2.0);
+    this.maxQueued = Math.round(sampleRate * 6);
+    this.report = 0;
+    this.port.onmessage = (e) => {
+      const d = e.data;
+      if (d.type === 'pcm') {
+        this.q.push([d.l, d.r]);
+        this.buffered += d.l.length;
+        // far behind (a stall that came back in a burst): drop the oldest, stay close to live
+        while (this.buffered > this.maxQueued && this.q.length > 1) {
+          const [l] = this.q.shift();
+          this.buffered -= l.length - this.off;
+          this.off = 0;
+        }
+      } else if (d.type === 'flush') {
+        this.q = []; this.off = 0; this.buffered = 0; this.started = false;
+      } else if (d.type === 'target') {
+        this.target = Math.round(sampleRate * d.seconds);
+      }
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0];
+    const L = out[0], R = out[1] || out[0];
+    const n = L.length;
+    if (!this.started) {
+      if (this.buffered >= this.target) { this.started = true; this.port.postMessage({ type: 'playing' }); }
+      else { L.fill(0); R.fill(0); return true; }
+    }
+    let i = 0;
+    while (i < n && this.q.length) {
+      const [l, r] = this.q[0];
+      const take = Math.min(n - i, l.length - this.off);
+      L.set(l.subarray(this.off, this.off + take), i);
+      R.set(r.subarray(this.off, this.off + take), i);
+      i += take; this.off += take; this.buffered -= take;
+      if (this.off >= l.length) { this.q.shift(); this.off = 0; }
+    }
+    if (i < n) {
+      L.fill(0, i); R.fill(0, i);
+      this.started = false;
+      this.port.postMessage({ type: 'buffering' });
+    }
+    if ((this.report += n) >= sampleRate / 2) {
+      this.report = 0;
+      this.port.postMessage({ type: 'level', seconds: this.buffered / sampleRate });
+    }
+    return true;
+  }
+}
+
+registerProcessor('docktave-player', PlayerProcessor);

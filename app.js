@@ -4,8 +4,9 @@
 import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
+import { RadioStream, FilePlayer, STATIONS, GENRES, searchStations, nowPlaying } from './music.js';
 
-export const VERSION = '0.4.1';
+export const VERSION = '0.5';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -104,10 +105,13 @@ class Tile {
 const $ = (id) => document.getElementById(id);
 const els = {
   art: $('art'), liquid: $('liquid'), stage: $('stage'), glass: $('glass'), icons: $('icons'), shadows: $('shadows'),
-  pane: $('pane'), start: $('start'), startButton: $('startButton'), hint: $('hint'),
+  pane: $('pane'), start: $('start'), hint: $('hint'),
   keyPill: $('keyPill'), keyLabel: $('keyLabel'), micDot: $('micDot'),
   pianoBtn: $('pianoBtn'), panel: $('panel'), soundList: $('soundList'), volume: $('volume'),
-  toast: $('toast'), safe: $('safeProbe'), tip: $('tip'), diag: $('diag'),
+  toast: $('toast'), safe: $('safeProbe'), diag: $('diag'),
+  sourcePanel: $('sourcePanel'), stations: $('stations'), genres: $('genres'), fileList: $('fileList'),
+  playBtn: $('playBtn'), nextBtn: $('nextBtn'), pickBtn: $('pickBtn'), diagToggle: $('diagToggle'), filePick: $('filePick'),
+  startChoices: $('startChoices'),
 };
 
 const fluid = new FluidView(els.liquid);
@@ -216,7 +220,11 @@ function layout() {
   if (sig !== builtFor) {
     builtFor = sig;
     THEMES.forEach((th, i) => {
-      artLayers[i].innerHTML = th.art(W, paintH);
+      const art = th.art(W, paintH);
+      // a static scene is drawn once, as an image (its filters are not run again every frame); what moves
+      // stays live on top of it
+      artLayers[i].innerHTML = typeof art === 'string' ? art
+        : `<img class="scene" alt="" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(art.scene)}">${art.live || ''}`;
       skinLayers[i].innerHTML = th.skin(glassW, glassH, geo.radius);
     });
   }
@@ -256,6 +264,7 @@ function setSkin(t, i, hop) {
   }
   t.el.classList.toggle('round', th.round);
   t.shadow.style.borderRadius = th.round ? '50%' : `${geo.icon * 0.22}px`;
+  t.shadow.classList.toggle('contact', th.round);    // round things leave a soft shadow where they touch
 }
 
 /// Which layers show: the theme, and during a change also the one sliding in (on top).
@@ -265,7 +274,7 @@ function showTheme() {
     for (const l of [artLayers[i], skinLayers[i]]) {
       l.style.display = on ? '' : 'none';
       l.style.zIndex = trans && i === trans.to ? '2' : '1';
-      if (!trans) l.style.clipPath = '';
+      if (!trans) { l.style.clipPath = ''; l.style.transform = ''; l.style.setProperty('--dim', '0'); }
     }
   });
   const base = THEMES[trans ? trans.to : theme].base;
@@ -276,13 +285,14 @@ function showTheme() {
   fluid.setLook(THEMES[theme], trans ? THEMES[trans.to] : null, 0);
 }
 
-function paneWidth() { return Math.max(110, geo.W * 0.32); }
+function paneWidth() { return 22; }
 
 function beginTrans(dir) {
   const n = THEMES.length;
   const to = (theme + (dir < 0 ? 1 : -1) + n) % n;
   trans = { from: theme, to, dir, edge: dir < 0 ? geo.W : 0, lastEdge: dir < 0 ? geo.W : 0, vel: 0, dragging: true, target: 0, complete: false };
   els.pane.style.width = `${paneWidth()}px`;
+  els.pane.classList.toggle('from-right', dir < 0);
   els.pane.classList.add('on');
   showTheme();
 }
@@ -320,14 +330,20 @@ function updateTransition(dt) {
   if (Math.abs(trans.vel) > 40) fluid.stir(Math.min(W, Math.max(0, edge)), trans.vel);
   const e = Math.min(W, Math.max(0, edge));
   const p = dir < 0 ? (W - e) / W : e / W;
-  // the new scene on one side of the edge, the old one on the other
+  // A sheet of clear glass carries the new scene in: it glides in a little behind the edge (depth), and
+  // the old scene dims slightly as it is covered.
   const fromArt = artLayers[trans.from].style, toArt = artLayers[trans.to].style;
-  if (dir < 0) { toArt.clipPath = `inset(0 0 0 ${e}px)`; fromArt.clipPath = `inset(0 ${W - e}px 0 0)`; }
-  else { toArt.clipPath = `inset(0 ${W - e}px 0 0)`; fromArt.clipPath = `inset(0 0 0 ${e}px)`; }
-  const gw = geo.glassW, local = Math.min(gw + 30, Math.max(-30, edge - geo.glassLeft));
+  const off = (dir < 0 ? e : -(W - e)) * 0.18;              // the new scene's lag behind the glass
+  const local = e - off;                                   // the edge, in the moving layer's own coordinates
+  toArt.transform = `translate3d(${off}px, 0, 0)`;
+  if (dir < 0) { toArt.clipPath = `inset(0 0 0 ${Math.max(0, local)}px)`; fromArt.clipPath = `inset(0 ${W - e}px 0 0)`; }
+  else { toArt.clipPath = `inset(0 ${Math.max(0, W - local)}px 0 0)`; fromArt.clipPath = `inset(0 0 0 ${e}px)`; }
+  artLayers[trans.from].style.setProperty('--dim', (0.28 * smooth(p)).toFixed(3));
+  artLayers[trans.to].style.setProperty('--dim', '0');
+  const gw = geo.glassW, dockEdge = Math.min(gw + 30, Math.max(-30, edge - geo.glassLeft));
   const fromSkin = skinLayers[trans.from].style, toSkin = skinLayers[trans.to].style;
-  if (dir < 0) { toSkin.clipPath = `inset(-400px -30px -400px ${local}px)`; fromSkin.clipPath = `inset(-400px ${gw - local}px -400px -30px)`; }
-  else { toSkin.clipPath = `inset(-400px ${gw - local}px -400px -30px)`; fromSkin.clipPath = `inset(-400px -30px -400px ${local}px)`; }
+  if (dir < 0) { toSkin.clipPath = `inset(-400px -30px -400px ${dockEdge}px)`; fromSkin.clipPath = `inset(-400px ${gw - dockEdge}px -400px -30px)`; }
+  else { toSkin.clipPath = `inset(-400px ${gw - dockEdge}px -400px -30px)`; fromSkin.clipPath = `inset(-400px -30px -400px ${dockEdge}px)`; }
   els.pane.style.transform = `translate3d(${edge - paneWidth() / 2}px, 0, 0)`;
   for (const t of tiles) setSkin(t, (dir < 0 ? t.x > edge : t.x < edge) ? trans.to : trans.from, true);
   fluid.setLook(THEMES[trans.from], THEMES[trans.to], smooth(p));
@@ -379,7 +395,7 @@ function stepPhysics(t0, dt) {
     updateHud();
   }
   // beats
-  while (queue.length) {
+  while (queue.length && queue[0].t + syncDelay <= t0) {
     const e = queue.shift();
     let strength = e.strength;
     const on = groove.onGrid(e.t, e.kind === 3 ? 4 : 2);
@@ -569,8 +585,8 @@ let swipe = null;
 
 function onDown(e) {
   if (!running) return;
-  if (e.target.closest && e.target.closest('button, input, #panel')) return;
-  closePanel();
+  if (e.target.closest && e.target.closest('button, input, .panel')) return;
+  closePanel(); closeSourcePanel();
   const t = tileAt(e.clientX, e.clientY);
   if (t) { e.preventDefault(); press(t, e.pointerId); return; }
   if (!trans) swipe = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false };
@@ -642,23 +658,77 @@ async function keepAwake() {
   } catch (e) { /* not allowed now; tried again on the next visit */ }
 }
 
-// ---------------------------------------------------------------- microphone
+// ---------------------------------------------------------------- the music: radio, songs, or the microphone
 
-let micStream = null, micSource = null, analyzerNode = null;
+let source = null;                  // 'radio' | 'files' | 'mic'
+let station = null, stationState = '', songTitle = null, songTimer = 0, fileState = '';
+let micStream = null, micSource = null, analyzerNode = null, playerNode = null, musicGain = null;
+let radio = null, files = null;
+let syncDelay = 0;                  // what the speakers play is this much behind what the analyzer hears
+const frames = [];                  // recent analysis frames [time, frame], replayed in step with the sound
+const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; };
 
-/// The order matters on iOS. Declaring "play and record" first, then taking the microphone, and only then
-/// starting the audio engine, keeps the page from ever claiming the speaker as a music player (that is
-/// what paused Apple Music): a recording session mixes with other apps' music.
-function setSessionType() {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) { /* older Safari */ }
+function setSessionType(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* older Safari */ }
 }
 
+async function ensureAudio(sessionType) {
+  setSessionType(sessionType);
+  if (ctx) { if (ctx.state !== 'running') await ctx.resume(); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  await ctx.resume();
+  piano = new Piano(ctx);
+  updatePanel();
+  await ctx.audioWorklet.addModule('analyzer-worklet.js');
+  analyzerNode = new AudioWorkletNode(ctx, 'docktave-analyzer', {
+    numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+    channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'speakers',
+  });
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  analyzerNode.connect(mute).connect(ctx.destination);
+  analyzerNode.port.onmessage = (m) => {
+    const d = m.data, t = now();
+    if (d.type === 'beat') { queue.push({ t, kind: d.kind, strength: d.strength }); lastBeatAt = t + syncDelay; beatCount[d.kind]++; }
+    else if (d.type === 'frame') { frames.push([t, d]); if (frames.length > 120) frames.shift(); }
+  };
+  // music played by Docktave: to the speakers, and to the analyzer
+  musicGain = ctx.createGain();
+  musicGain.connect(ctx.destination);
+  musicGain.connect(analyzerNode);
+  playerNode = new AudioWorkletNode(ctx, 'docktave-player', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+  playerNode.connect(musicGain);
+  radio = new RadioStream(ctx, playerNode, onRadioState);
+  files = new FilePlayer(ctx, musicGain, onFileState);
+  if (navigator.audioSession) {
+    navigator.audioSession.addEventListener('statechange', () => {
+      if (navigator.audioSession.state !== 'interrupted' && ctx.state !== 'running') ctx.resume();
+      updateHud();
+    });
+  }
+  setupMediaSession();
+}
+
+/// The frame that matches what is being heard now.
+function pickFrame(t0) {
+  const due = t0 - syncDelay;
+  while (frames.length > 1 && frames[1][0] <= due) frames.shift();
+  if (frames.length && frames[0][0] <= due) { frame = frames[0][1]; frameAt = frames[0][0] + syncDelay; }
+}
+function measureDelay() {
+  syncDelay = source === 'mic' || !ctx ? 0 : Math.min(0.5, (ctx.outputLatency || 0) + (ctx.baseLatency || 0));
+}
+
+function stopMic() {
+  if (micSource) { try { micSource.disconnect(); } catch (e) { /* gone */ } micSource = null; }
+  if (micStream) { for (const tr of micStream.getTracks()) tr.stop(); micStream = null; }
+  micOn = false;
+}
 async function openMic() {
   return navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
   });
 }
-
 function connectMic(stream) {
   if (micSource) { try { micSource.disconnect(); } catch (e) { /* gone */ } }
   micStream = stream;
@@ -672,78 +742,217 @@ function connectMic(stream) {
   }
   micOn = true;
 }
-
 /// Back from the background: iOS ends the microphone of a hidden page, so it is taken again.
 async function reviveMic() {
-  if (!ctx || !analyzerNode) return;
+  if (source !== 'mic' || !ctx || !analyzerNode) return;
   const track = micStream && micStream.getAudioTracks()[0];
   if (track && track.readyState === 'live') return;
-  try {
-    setSessionType();
-    connectMic(await openMic());
-    showTip(true);
-  } catch (e) { micOn = false; }
+  try { setSessionType('play-and-record'); connectMic(await openMic()); } catch (e) { micOn = false; }
   updateHud();
 }
 
-async function startAudio() {
-  setSessionType();
-  let stream = null;
-  try { stream = await openMic(); } catch (err) { console.warn('microphone', err); }
-  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-  await ctx.resume();
-  piano = new Piano(ctx);
-  updatePanel();
-  if (stream) {
-    try {
-      await ctx.audioWorklet.addModule('analyzer-worklet.js');
-      analyzerNode = new AudioWorkletNode(ctx, 'docktave-analyzer', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-      const mute = ctx.createGain();
-      mute.gain.value = 0;
-      analyzerNode.connect(mute).connect(ctx.destination);
-      analyzerNode.port.onmessage = (m) => {
-        const d = m.data;
-        if (d.type === 'beat') { const t = now(); queue.push({ t, kind: d.kind, strength: d.strength }); lastBeatAt = t; beatCount[d.kind]++; }
-        else if (d.type === 'frame') { frame = d; frameAt = now(); }
-      };
-      connectMic(stream);
-    } catch (err) {
-      console.warn('analyzer', err);
-      micOn = false;
+async function useSource(kind, opts = {}) {
+  if (radio) radio.stop();
+  if (files) files.stop();
+  clearInterval(songTimer); songTitle = null;
+  if (kind !== 'mic') stopMic();
+  source = kind;
+  frames.length = 0; queue.length = 0;
+  pref('docktave.source', kind);
+  if (kind === 'mic') {
+    await ensureAudio('play-and-record');
+    try { connectMic(await openMic()); } catch (e) { micOn = false; }
+  } else {
+    await ensureAudio('playback');
+    if (kind === 'radio') await playStation(opts.station || station || STATIONS.find((s) => s.id === pref('docktave.station')) || STATIONS[0]);
+    else if (files.files.length) files.playIndex(opts.index || 0);
+  }
+  measureDelay();
+  updateHud();
+  updateSourcePanel();
+}
+
+async function playStation(s) {
+  station = s;
+  if (STATIONS.includes(s)) pref('docktave.station', s.id);
+  stationState = 'connecting';
+  songTitle = null;
+  clearInterval(songTimer);
+  updateHud(); updateSourcePanel();
+  if (s.soma) {
+    const look = async () => { const t = await nowPlaying(s); if (station === s) { songTitle = t; updateHud(); setMediaMetadata(); } };
+    look(); songTimer = setInterval(look, 20000);
+  }
+  setMediaMetadata();
+  radio.play(s.url);
+}
+let autoSkips = 0;                  // stations skipped in a row because they can't be played here
+function onRadioState(state, detail) {
+  if (source !== 'radio') return;
+  stationState = state === 'error' ? `error:${detail}` : state;
+  if (state === 'playing') autoSkips = 0;
+  if (state === 'error' && station && detail !== 'stopped') {
+    station.unavailable = detail;
+    // a station that doesn't let Docktave in: try the next one (once round the list)
+    const list = stationList.length ? stationList : STATIONS;
+    if (detail !== 'network' && detail !== 'ended' && autoSkips < list.length - 1) {
+      autoSkips++;
+      setTimeout(() => { if (source === 'radio' && stationState.startsWith('error')) nextItem(); }, 250);
     }
   }
-  if (navigator.audioSession) {
-    navigator.audioSession.addEventListener('statechange', () => {
-      if (navigator.audioSession.state !== 'interrupted' && ctx.state !== 'running') ctx.resume();
-      updateHud();
-    });
-  }
-  updateHud();
+  updateHud(); updateSourcePanel();
+}
+function onFileState(state) {
+  fileState = state;
+  setMediaMetadata();
+  updateHud(); updateSourcePanel();
 }
 
-/// If the music stopped when the microphone opened: it can be resumed from Control Center, and
-/// Docktave keeps listening. (Leaving for the Music app would hide the page, and iOS ends its microphone.)
-let tipTimer = 0;
-function showTip(again) {
-  if (!micOn || !/iPhone|iPad|iPod/.test(navigator.userAgent)) return;
-  els.tip.textContent = again
-    ? 'Listening again. If the music paused, resume it from Control Center.'
-    : 'Music paused? Swipe down to Control Center and press ▶︎. Docktave keeps listening.';
-  els.tip.classList.add('show');
-  clearTimeout(tipTimer);
-  tipTimer = setTimeout(() => els.tip.classList.remove('show'), 9000);
+function togglePlay() {
+  if (source === 'radio') {
+    if (stationState === 'paused' || stationState.startsWith('error')) playStation(station);
+    else { radio.stop(); stationState = 'paused'; }
+  } else if (source === 'files') {
+    if (files.playing) files.pause(); else if (files.files.length) files.resume(); else els.filePick.click();
+  } else if (source === 'mic') {
+    if (micOn) stopMic(); else useSource('mic');
+  }
+  updateHud(); updateSourcePanel();
 }
+function nextItem() {
+  if (source === 'files') files.next();
+  else if (source === 'radio') {
+    const list = stationList.length ? stationList : STATIONS;
+    const i = list.indexOf(station);
+    playStation(list[(i + 1) % list.length]);
+  }
+}
+
+function setupMediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.setActionHandler('play', () => togglePlay());
+    navigator.mediaSession.setActionHandler('pause', () => togglePlay());
+    navigator.mediaSession.setActionHandler('nexttrack', () => nextItem());
+  } catch (e) { /* not all actions everywhere */ }
+}
+function setMediaMetadata() {
+  if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+  const title = source === 'radio' ? (songTitle || (station && station.name) || 'Radio') : files && files.name;
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: title || 'Docktave', artist: source === 'radio' && station ? station.name : 'Docktave',
+    artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }],
+  });
+}
+
+// ---------------------------------------------------------------- the source panel
+
+let stationList = [];               // the stations shown (featured, or a genre's)
+let genreShown = null;
+function buildSourcePanel() {
+  els.sourcePanel.querySelectorAll('[data-src]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.src === 'files' && !(files && files.files.length)) { els.filePick.click(); return; }
+    useSource(b.dataset.src);
+  }));
+  els.genres.innerHTML = '';
+  for (const g of ['featured', ...GENRES]) {
+    const c = document.createElement('button');
+    c.className = 'chip';
+    c.textContent = g === 'featured' ? 'Featured' : g[0].toUpperCase() + g.slice(1);
+    c.addEventListener('click', () => showGenre(g === 'featured' ? null : g));
+    els.genres.appendChild(c);
+  }
+  els.playBtn.addEventListener('click', togglePlay);
+  els.nextBtn.addEventListener('click', nextItem);
+  els.pickBtn.addEventListener('click', () => els.filePick.click());
+  els.diagToggle.addEventListener('change', () => {
+    showDiag = els.diagToggle.checked;
+    els.diag.classList.toggle('show', showDiag);
+    updateDiag();
+  });
+  els.filePick.addEventListener('change', async () => {
+    const list = [...els.filePick.files];
+    els.filePick.value = '';
+    if (!list.length) return;
+    if (!running) { await start('files', list); return; }
+    await ensureAudio('playback');
+    files.setFiles(list);
+    await useSource('files', { index: 0 });
+  });
+  showGenre(null);
+}
+async function showGenre(g) {
+  genreShown = g;
+  [...els.genres.children].forEach((c, i) => c.classList.toggle('on', (i === 0 && !g) || c.textContent.toLowerCase() === g));
+  if (!g) { stationList = STATIONS; updateSourcePanel(); return; }
+  stationList = []; els.stations.innerHTML = '<div class="note">Looking for stations…</div>';
+  try {
+    const found = await searchStations(g);
+    if (genreShown !== g) return;
+    stationList = found;
+    if (!found.length) els.stations.innerHTML = '<div class="note">No stations found.</div>';
+    else updateSourcePanel();
+  } catch (e) {
+    if (genreShown === g) els.stations.innerHTML = '<div class="note">The station directory can’t be reached.</div>';
+  }
+}
+function updateSourcePanel() {
+  if (!els.sourcePanel) return;
+  els.sourcePanel.querySelectorAll('[data-src]').forEach((b) => b.classList.toggle('on', b.dataset.src === source));
+  els.sourcePanel.dataset.src = source || 'radio';
+  if (stationList.length) {
+    els.stations.innerHTML = '';
+    for (const s of stationList) {
+      const b = document.createElement('button');
+      b.className = 'station' + (source === 'radio' && station === s ? ' on' : '') + (s.unavailable ? ' off' : '');
+      const state = source === 'radio' && station === s
+        ? (stationState === 'playing' ? 'Playing' : stationState === 'paused' ? 'Paused' : stationState.startsWith('error') ? 'Can’t play here' : 'Tuning in…')
+        : (s.unavailable ? 'Can’t play here' : s.genre);
+      b.innerHTML = `<span class="sname"></span><span class="sgenre"></span>`;
+      b.querySelector('.sname').textContent = s.name;
+      b.querySelector('.sgenre').textContent = state;
+      b.addEventListener('click', async () => { if (source !== 'radio') await useSource('radio', { station: s }); else playStation(s); });
+      els.stations.appendChild(b);
+    }
+  }
+  els.fileList.innerHTML = '';
+  if (files) files.files.forEach((f, i) => {
+    const b = document.createElement('button');
+    b.className = 'station' + (source === 'files' && files.index === i ? ' on' : '');
+    b.innerHTML = '<span class="sname"></span>';
+    b.querySelector('.sname').textContent = f.name.replace(/\.[^.]+$/, '');
+    b.addEventListener('click', () => { if (source !== 'files') useSource('files', { index: i }); else files.playIndex(i); });
+    els.fileList.appendChild(b);
+  });
+  const playing = source === 'radio' ? !(stationState === 'paused' || stationState.startsWith('error'))
+    : source === 'files' ? !!(files && files.playing) : micOn;
+  els.playBtn.classList.toggle('playing', playing);
+  els.nextBtn.style.visibility = source === 'mic' ? 'hidden' : '';
+}
+function closeSourcePanel() { els.sourcePanel.classList.remove('open'); }
 
 // ---------------------------------------------------------------- HUD and the piano panel
 
 let showDiag = false;
 function updateHud() {
-  const track = micStream && micStream.getAudioTracks()[0];
-  const live = micOn && track && track.readyState === 'live' && !track.muted;
-  els.micDot.className = live ? 'dot on' : 'dot off';
-  if (!micOn) els.keyLabel.textContent = 'No microphone · tap the icons';
-  else if (!live) els.keyLabel.textContent = 'Microphone paused';
-  else els.keyLabel.textContent = key ? KeyFinder.name(key) : 'Listening…';
+  const k = key ? KeyFinder.name(key) : null;
+  let label = 'Docktave', live = false;
+  const hearing = now() - frameAt < 0.5 && frame && !frame.silent;
+  if (source === 'mic') {
+    const track = micStream && micStream.getAudioTracks()[0];
+    live = micOn && track && track.readyState === 'live' && !track.muted;
+    label = !micOn ? 'Microphone off' : !live ? 'Microphone paused' : (k || 'Listening…');
+  } else if (source === 'radio' && station) {
+    live = stationState === 'playing';
+    label = stationState === 'playing' ? (songTitle || station.name)
+      : stationState === 'paused' ? `${station.name} · paused`
+      : stationState.startsWith('error') ? `Can’t play ${station.name}` : 'Tuning in…';
+  } else if (source === 'files') {
+    live = !!(files && files.playing);
+    label = fileState === 'loading' ? 'Loading…' : files && files.name ? files.name : 'Choose songs';
+  }
+  els.micDot.className = live && (hearing || source === 'mic') ? 'dot on' : 'dot off';
+  els.keyLabel.textContent = label;
 }
 function updateDiag() {
   if (!showDiag) return;
@@ -755,6 +964,7 @@ function updateDiag() {
     `level ${(+(f.level || 0)).toFixed(2)} · magnet ${(+(f.magnet || 0)).toFixed(2)} · beats ${beatCount.join('/')}`,
     `track ${track ? track.readyState + (track.muted ? ' muted' : '') : 'none'} · audio ${ctx ? ctx.state : '–'} · session ${sess}`,
     `screen ${screen.width}x${screen.height} · inner ${window.innerWidth}x${window.innerHeight} · vv ${window.visualViewport ? Math.round(window.visualViewport.height) : '–'} · doc ${document.documentElement.clientHeight} · paint ${geo.paintH}`,
+    `source ${source || '–'} · delay ${(syncDelay * 1000).toFixed(0)} ms · buffer ${radio && radio.bufferSeconds !== undefined ? radio.bufferSeconds.toFixed(1) + ' s' : '–'} · decoder ${radio ? radio.decoderKind || '–' : '–'}`,
     `v${VERSION} · ${THEMES[theme].name}`,
   ].join('\n');
 }
@@ -791,6 +1001,7 @@ function loop() {
   const t0 = now();
   const dt = Math.min(1 / 20, Math.max(0, t0 - lastT));
   lastT = t0;
+  pickFrame(t0);
   if (running) stepPhysics(t0, dt);
   updateTransition(dt);
   const sound = t0 - frameAt < 0.15 ? frame : silentFrame;
@@ -801,8 +1012,8 @@ function loop() {
 
 // ---------------------------------------------------------------- start
 
-async function start() {
-  els.startButton.disabled = true;
+async function start(kind, fileList) {
+  els.startChoices.querySelectorAll('button').forEach((b) => { b.disabled = true; });
   // iOS asks for motion separately, and only from a tap
   try {
     if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
@@ -812,7 +1023,9 @@ async function start() {
       window.addEventListener('devicemotion', onMotion);
     }
   } catch (e) { /* no motion: the liquid floats straight up */ }
-  await startAudio();
+  await ensureAudio(kind === 'mic' ? 'play-and-record' : 'playback');
+  if (kind === 'files' && fileList) files.setFiles(fileList);
+  await useSource(kind);
   keepAwake();
   // the permission prompts may have shrunk the viewport: measure again while the start card still covers
   await new Promise((r) => setTimeout(r, 160));
@@ -820,21 +1033,22 @@ async function start() {
   els.start.classList.add('gone');
   setTimeout(() => restoreViewport(), 900);
   running = true;
-  showTip(false);
   // the start: a wave rises through the liquid and ejects the icons into the dance
   fluid.sweepUp();
   const t0 = now();
   for (const t of tiles) t.ejectAt = t0 + Physics.ejectDelay + 0.02 * t.index;
 }
 
-els.startButton.addEventListener('click', start);
-els.keyPill.addEventListener('click', () => {
-  showDiag = !showDiag;
-  els.diag.classList.toggle('show', showDiag);
-  updateDiag();
-});
-els.pianoBtn.addEventListener('click', () => { updatePanel(); els.panel.classList.toggle('open'); });
+els.startChoices.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => {
+  const kind = b.dataset.start;
+  if (kind === 'files') { els.filePick.click(); return; }      // the picker must open from the tap itself
+  start(kind);
+}));
+els.keyPill.addEventListener('click', () => { closePanel(); updateSourcePanel(); els.sourcePanel.classList.toggle('open'); });
+els.pianoBtn.addEventListener('click', () => { closeSourcePanel(); updatePanel(); els.panel.classList.toggle('open'); });
 buildPanel();
+buildSourcePanel();
+setInterval(() => { measureDelay(); updateHud(); }, 1000);
 window.addEventListener('pointerdown', onDown, { passive: false });
 window.addEventListener('pointermove', onMove);
 window.addEventListener('pointerup', onUp);
@@ -848,7 +1062,7 @@ window.addEventListener('resize', () => {
 window.addEventListener('orientationchange', () => setTimeout(layout, 250));
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
-    if (running) { keepAwake(); reviveMic(); }
+    if (running) { keepAwake(); reviveMic(); if (source === 'radio' && stationState.startsWith('error')) playStation(station); }
     if (ctx && ctx.state !== 'running') ctx.resume();
     setTimeout(() => { layout(); restoreViewport(); }, 350);
   } else {
@@ -857,7 +1071,7 @@ document.addEventListener('visibilitychange', () => {
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 // the page is a little taller than the viewport (see layout): it must never scroll
-document.addEventListener('touchmove', (e) => { if (!(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', (e) => { if (!(e.target.closest && e.target.closest('.panel'))) e.preventDefault(); }, { passive: false });
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
 
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -875,4 +1089,6 @@ requestAnimationFrame(loop);
 // for testing in a desktop browser
 window.docktave = { get tiles() { return tiles; }, queue, fluid, get frame() { return frame; }, get theme() { return theme; },
   get trans() { return trans; }, feed(f) { frame = f; frameAt = now(); },
-  beat(kind, strength = 0.8) { const t = now(); queue.push({ t, kind, strength }); lastBeatAt = t; } };
+  beat(kind, strength = 0.8) { const t = now(); queue.push({ t, kind, strength }); lastBeatAt = t; },
+  playUrl(url) { return useSource('radio', { station: { id: 'test', name: 'Test', genre: '', url } }); },
+  get radio() { return radio; }, get source() { return source; } };

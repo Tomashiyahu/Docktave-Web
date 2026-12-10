@@ -1,8 +1,8 @@
 // Docktave Web: works offline once opened. Bump VERSION with every release so phones pick up the new files.
-const VERSION = 'docktave-web-0.4.1';
+const VERSION = 'docktave-web-0.5';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'app.js', 'themes.js', 'fluid.js', 'piano.js', 'icons.js', 'analyzer-worklet.js',
+  'app.js', 'themes.js', 'music.js', 'fluid.js', 'piano.js', 'icons.js', 'analyzer-worklet.js',
   'icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png',
 ];
 self.addEventListener('install', (e) => {
@@ -16,6 +16,7 @@ self.addEventListener('activate', (e) => {
 // Network first (so a new version shows up right away when online), the cache when offline.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  if (new URL(e.request.url).origin !== self.location.origin) return;   // radio streams and the station directory go straight to the network
   e.respondWith(
     fetch(e.request).then((res) => {
       const copy = res.clone();

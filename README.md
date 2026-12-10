@@ -3,7 +3,10 @@
 A glass Dock for the phone whose icons dance to the music around you, and play like a piano.
 A web version of [Docktave](https://github.com/Tomashiyahu/Docktave) for macOS, by Tomash.
 
-- **Dancing**: the microphone listens (echo cancellation and noise suppression off), and a port of
+- **Music**: internet radio and songs from Files play inside Docktave, which hears them directly (no
+  microphone, and other apps are left alone). Radio streams are fetched and decoded by the page itself
+  (WebCodecs, or decodeAudioData), since Safari gives Web Audio nothing from a live `<audio>` stream.
+- **Dancing**: the microphone (for music around you) or the music itself goes to a port of
   Docktave 1.59's BeatAnalyzer finds kick, bass, snare and hats. Each icon has its own taste for each
   instrument (bass in the middle, hats at the ends, snare in the ring between, the kick for everyone),
   its own weight, a magnet that pulls harder in the gaps, and an energy guard.

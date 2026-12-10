@@ -41,13 +41,34 @@
     </svg>
   </button>
 </div>
-<div id="panel">
+<div id="sourcePanel" class="panel">
+  <div class="seg">
+    <button data-src="radio">Radio</button><button data-src="files">My music</button><button data-src="mic">Microphone</button>
+  </div>
+  <div class="sec sec-radio">
+    <div id="genres" class="chips"></div>
+    <div id="stations" class="list"></div>
+  </div>
+  <div class="sec sec-files">
+    <button id="pickBtn" class="wide">Choose songs from Files…</button>
+    <div id="fileList" class="list"></div>
+  </div>
+  <div class="sec sec-mic">
+    <div class="note">Listens to music playing around you. On iPhone, the music of other apps pauses while the microphone is on.</div>
+  </div>
+  <div class="transport">
+    <button id="playBtn" aria-label="Play or pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="i-play" d="M8 5.5v13l11-6.5z" fill="currentColor"/><g class="i-pause" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></g></svg></button>
+    <button id="nextBtn" aria-label="Next"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 5.5v13l9-6.5zM14 5.5v13l9-6.5z" fill="currentColor" transform="translate(-2 0)"/></svg></button>
+  </div>
+  <label class="toggle"><input id="diagToggle" type="checkbox"> Show details</label>
+</div>
+<input id="filePick" type="file" accept="audio/*" multiple hidden>
+<div id="panel" class="panel">
   <div class="panel-title">Piano</div>
   <div id="soundList"></div>
   <label class="vol"><span>Volume</span><input id="volume" type="range" min="0" max="1" step="0.05"></label>
 </div>
 <div id="toast"></div>
-<div id="tip"></div>
 <pre id="diag"></pre>
 
 <div id="veil"></div>
@@ -55,9 +76,13 @@
 <div id="start">
   <div class="card">
     <h1>Docktave</h1>
-    <p>Play music near the phone and the Dock dances to it.<br>Touch an icon to play a note in the song’s key.<br>Swipe sideways to change the scene.</p>
-    <button id="startButton">Start</button>
-    <p class="small">The microphone is used only to listen to the beat, on this phone. Nothing is recorded or sent.</p>
+    <p>The Dock dances to the music.<br>Touch an icon to play a note in the song’s key.<br>Swipe sideways to change the scene.</p>
+    <div id="startChoices">
+      <button data-start="radio" class="primary">Play radio</button>
+      <button data-start="files">My songs</button>
+      <button data-start="mic">Use the microphone</button>
+    </div>
+    <p class="small">Radio and your songs play right here, and Docktave hears them directly. The microphone is for music around you; it is only listened to, on this phone.</p>
     <p id="hint" class="small"></p>
   </div>
 </div>
