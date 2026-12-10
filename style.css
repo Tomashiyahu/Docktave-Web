@@ -68,7 +68,7 @@ body { position: relative; }
 @keyframes flap { from { transform: scaleY(1); } to { transform: scaleY(0.3); } }
 
 /* ---- the Dock ---- */
-#glass { position: absolute; }
+#glass { position: absolute; z-index: 0; }     /* its own layer: the skins' order stays inside it */
 .skin { position: absolute; inset: 0; overflow: visible; }
 .skin svg { position: absolute; left: 0; display: block; overflow: visible; }
 .skin svg.ledge { top: 0; }
@@ -84,6 +84,8 @@ body { position: relative; }
     0 10px 30px rgba(0,0,0,0.35);
 }
 #shadows, #icons { position: absolute; inset: 0; }
+#shadows { z-index: 1; }
+#icons { z-index: 2; }
 .shadow { position: absolute; background: #000; opacity: 0; filter: blur(3px); transform: scale(0.92); }
 .icon { position: absolute; transform-origin: 50% 100%; will-change: transform; }
 .icon img { width: 100%; height: 100%; display: block; filter: drop-shadow(0 3px 5px rgba(0,0,0,0.35)); }

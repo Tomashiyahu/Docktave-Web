@@ -15,6 +15,7 @@ function rng(seed) {
 
 const glass = {
   id: 'glass',
+  band: '#24215a',
   name: 'Glass',
   base: '#0b0a18',
   palette: [[0.33, 0.56, 1.00], [0.64, 0.46, 1.00], [1.00, 0.48, 0.72], [1.00, 0.68, 0.42], [0.40, 0.84, 1.00]],
@@ -155,6 +156,7 @@ function pierSkin(w, h) {
 
 const pier = {
   id: 'pier',
+  band: '#1c1233',
   name: 'Sunset Pier',
   base: '#1c1233',
   palette: [[1.0, 0.55, 0.30], [1.0, 0.36, 0.46], [0.98, 0.78, 0.38], [0.72, 0.38, 0.78], [1.0, 0.86, 0.62]],
@@ -274,6 +276,7 @@ function skateSkin(w, h) {
 
 const skate = {
   id: 'skate',
+  band: '#1e1b2e',
   name: 'Night Skatepark',
   base: '#1e1b2e',
   palette: [[1.0, 0.24, 0.62], [0.1, 0.9, 1.0], [0.78, 1.0, 0.12], [1.0, 0.9, 0.1], [0.68, 0.42, 1.0]],

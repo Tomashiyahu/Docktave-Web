@@ -5,7 +5,7 @@ import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
 
-export const VERSION = '0.3.2';
+export const VERSION = '0.3.3';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -173,7 +173,11 @@ async function restoreViewport(veiled = true) {
 
 function layout() {
   noteHeight();
-  const W = window.innerWidth, H = window.innerHeight;
+  // the smallest of iOS's own measures: if one of them knows the visible area is shorter, the Dock
+  // stays whole above the bottom edge
+  const vv = window.visualViewport ? window.visualViewport.height : Infinity;
+  const W = window.innerWidth;
+  const H = Math.min(window.innerHeight, vv > 100 ? vv : Infinity, document.documentElement.clientHeight || Infinity);
   document.documentElement.style.setProperty('--fullH', `${H}px`);
   const cs = getComputedStyle(els.safe);
   const safeB = parseFloat(cs.paddingBottom) || 0, safeT = parseFloat(cs.paddingTop) || 0;
@@ -256,7 +260,9 @@ function showTheme() {
     }
   });
   const base = THEMES[trans ? trans.to : theme].base;
-  document.documentElement.style.background = THEMES[theme].base;
+  document.documentElement.style.background = THEMES[theme].band;
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.setAttribute('content', THEMES[theme].band);
   document.body.style.background = trans ? base : THEMES[theme].base;
   fluid.setLook(THEMES[theme], trans ? THEMES[trans.to] : null, 0);
 }
@@ -316,7 +322,7 @@ function updateTransition(dt) {
   els.pane.style.transform = `translate3d(${edge - paneWidth() / 2}px, 0, 0)`;
   for (const t of tiles) setSkin(t, (dir < 0 ? t.x > edge : t.x < edge) ? trans.to : trans.from, true);
   fluid.setLook(THEMES[trans.from], THEMES[trans.to], smooth(p));
-  document.documentElement.style.background = THEMES[p > 0.5 ? trans.to : trans.from].base;
+  document.documentElement.style.background = THEMES[p > 0.5 ? trans.to : trans.from].band;
 }
 
 let toastTimer = 0;
