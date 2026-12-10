@@ -2,8 +2,8 @@
 // fluids carrying coloured ink), and the Dock is where the music enters it: beats well up from the Dock's
 // rim as plumes that float up through the screen, eddies turn just above it, a held icon keeps a column of
 // colour rising, and flying icons drag the liquid along with them.
-// The ink is lighter than the liquid: it floats "up" in the real world, so tilting the phone sends it
-// toward whichever side is up. Jolts make it lag behind the glass.
+// The ink is lighter than the liquid and floats up. Fingers move it: a drag pulls the liquid along, a tap
+// sends a ripple out, and a finger held still makes colour well up and swirl under it.
 
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 
@@ -35,6 +35,12 @@ export class InkFluid {
     }
   }
   push(x, y, radius, vx, vy) { const u = this.u, v = this.v; this.each(x, y, radius, (k, w) => { u[k] += vx * w; v[k] += vy * w; }); }
+  /// Pull the liquid toward a velocity (a finger dragging through it): blends instead of adding, so a
+  /// stroke sampled many times over is as strong as one sampled once.
+  drag(x, y, radius, vx, vy, amount) {
+    const u = this.u, v = this.v;
+    this.each(x, y, radius, (k, w) => { const a = Math.min(1, w * amount); u[k] += (vx - u[k]) * a; v[k] += (vy - v[k]) * a; });
+  }
   burst(x, y, radius, speed) {
     const u = this.u, v = this.v;
     this.each(x, y, radius, (k, w, dx, dy) => {
@@ -393,23 +399,45 @@ export class FluidView {
     this.sweepStart = this.state.clock;
     this.surgeUntil = this.state.clock + 0.5;
   }
-  /// up: which way is up in the real world, on the screen (a unit-ish vector, y up; from the accelerometer).
-  /// jerk: the phone's own acceleration (m/s², screen axes): the liquid lags behind it.
-  motion(upX, upY, jerkX, jerkY) {
+  // ---- fingers in the liquid (screen px) ----
+
+  /// A finger comes down: the liquid parts a little under it, and takes a drop of its colour.
+  touchDown(px, py, hue) {
     if (!this.fluid) return;
-    const m = Math.hypot(upX, upY);
-    // lying flat (on a charger): the screen has no "up"; the ink still drifts gently up the screen
-    const flat = Math.min(1, m / 4);
-    const tx = flat * (m > 0.01 ? upX / m : 0), ty = flat * (m > 0.01 ? upY / m : 1) + (1 - flat) * 0.6;
-    this.up[0] += (tx - this.up[0]) * 0.15;
-    this.up[1] += (ty - this.up[1]) * 0.15;
-    this.fluid.upX = this.up[0]; this.fluid.upY = this.up[1];
-    const j = Math.hypot(jerkX, jerkY);
-    if (j > 1.2) {
-      for (let i = 0; i < 10; i++) {
-        this.fluid.push(rand(0.05, 0.95), rand(0.05, 0.95), 4, -jerkX * 6, -jerkY * 6);
-      }
+    const x = this.fx(px), y = this.fy(py);
+    this.fluid.burst(x, y, 2.4, 14);
+    this.fluid.ink(x, y, 2.0, this.color(hue), 0.2);
+  }
+  /// A finger moving from (x0, y0) to (x1, y1) at (vx, vy) px/s: the liquid along the stroke follows it.
+  touchMove(x0, y0, x1, y1, vx, vy, hue) {
+    if (!this.fluid) return;
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    const n = Math.max(1, Math.ceil(d / (this.cellPx * 0.7)));
+    const k = 1 / this.cellPx;
+    const speed = Math.min(1, Math.hypot(vx, vy) / 1600);
+    const c = this.color(hue);
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const x = this.fx(x0 + (x1 - x0) * t), y = this.fy(y0 + (y1 - y0) * t);
+      this.fluid.drag(x, y, 2.6, vx * k * 0.9, -vy * k * 0.9, 0.55);
+      this.fluid.ink(x, y, 1.6, c, (0.02 + 0.10 * speed) / Math.sqrt(n));
     }
+  }
+  /// A finger held still: colour wells up and turns slowly around it, growing with the hold.
+  touchHold(px, py, dt, age, hue) {
+    if (!this.fluid) return;
+    const x = this.fx(px), y = this.fy(py);
+    const grow = Math.min(1, age / 1.5);
+    this.fluid.swirl(x, y, 2.4 + 1.6 * grow, (10 + 16 * grow) * (hue < 0.5 ? 1 : -1) * dt * 10);
+    this.fluid.burst(x, y, 1.8 + grow, 6 * dt * 10 * (0.6 + 0.4 * Math.sin(age * 5)));
+    this.fluid.ink(x, y, 1.6 + grow, this.color(hue + age * 0.05), dt * (0.35 + 0.55 * grow));
+  }
+  /// A quick tap: a ring of ripples runs out from it.
+  touchTap(px, py, hue) {
+    if (!this.fluid) return;
+    const x = this.fx(px), y = this.fy(py);
+    this.fluid.burst(x, y, 3.2, 46);
+    this.fluid.ink(x, y, 2.6, this.color(hue + 0.15), 0.3);
   }
 
   update(dt, audio) {

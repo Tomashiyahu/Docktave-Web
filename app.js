@@ -6,7 +6,7 @@ import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
 import { RadioStream, FilePlayer, STATIONS, GENRES, searchStations, nowPlaying } from './music.js';
 
-export const VERSION = '0.5';
+export const VERSION = '0.6';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -580,8 +580,28 @@ function release(id) {
   if (piano) piano.noteOff(t.index);
 }
 
-// a sideways swipe anywhere off the icons: the glass pane, and the next theme
-let swipe = null;
+// ---------------------------------------------------------------- fingers in the liquid, and changing the scene
+// A finger on an icon plays it (above). Anywhere else it is in the liquid: drag to stir, tap for ripples,
+// hold for colour welling up. Two fingers swiped sideways, or one swiped in from the screen's edge, change
+// the scene (the Mac's two-finger gesture).
+
+const fingers = new Map();          // pointerId -> { x, y, t, x0, y0, t0, hue, moved, mode: 'stir' | 'edge' | 'swipe' }
+let twoFinger = null;               // { ids, cx0, cy0, active }
+const EDGE = 26;
+
+function centroid(ids) {
+  let x = 0, y = 0, n = 0;
+  for (const id of ids) { const f = fingers.get(id); if (f) { x += f.x; y += f.y; n++; } }
+  return n ? { x: x / n, y: y / n } : null;
+}
+function edgeFromDrag(dx) { return trans.dir < 0 ? Math.min(geo.W, geo.W + dx) : Math.max(0, dx); }
+function finishSwipe(cancelled) {
+  if (!trans || !trans.dragging) return;
+  const W = geo.W, edge = Math.min(W, Math.max(0, trans.edge));
+  const p = trans.dir < 0 ? (W - edge) / W : edge / W;
+  const flick = trans.vel * trans.dir < 0 ? 0 : Math.abs(trans.vel);
+  endTrans(!cancelled && (p > 0.3 || flick > 600));
+}
 
 function onDown(e) {
   if (!running) return;
@@ -589,62 +609,76 @@ function onDown(e) {
   closePanel(); closeSourcePanel();
   const t = tileAt(e.clientX, e.clientY);
   if (t) { e.preventDefault(); press(t, e.pointerId); return; }
-  if (!trans) swipe = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false };
+  e.preventDefault();
+  const tm = now();
+  const f = { x: e.clientX, y: e.clientY, t: tm, x0: e.clientX, y0: e.clientY, t0: tm, hue: Math.random(), moved: false, mode: 'stir' };
+  if (!trans && (e.clientX < EDGE || e.clientX > geo.W - EDGE)) f.mode = 'edge';
+  fingers.set(e.pointerId, f);
+  if (f.mode === 'stir') fluid.touchDown(f.x, f.y, f.hue);
+  const stirring = [...fingers.entries()].filter(([, g]) => g.mode === 'stir').map(([id]) => id);
+  if (stirring.length === 2 && !trans) {
+    const c = centroid(stirring);
+    twoFinger = { ids: stirring, cx0: c.x, cy0: c.y, active: false };
+  }
 }
+
 function onMove(e) {
   if (!running) return;
-  if (swipe && swipe.id === e.pointerId) {
-    const dx = e.clientX - swipe.x0, dy = e.clientY - swipe.y0;
-    if (!swipe.active && Math.abs(dx) > 14 && Math.abs(dx) > 1.3 * Math.abs(dy) && !trans) {
-      swipe.active = true;
+  if (touches.has(e.pointerId)) {
+    // slide along the Dock: a glissando
+    const t = tileAt(e.clientX, e.clientY);
+    const current = touches.get(e.pointerId);
+    if (t && t !== current) { release(e.pointerId); press(t, e.pointerId); }
+    return;
+  }
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  const x = e.clientX, y = e.clientY, tm = now();
+  const dt = Math.max(0.008, tm - f.t);
+  const vx = (x - f.x) / dt, vy = (y - f.y) / dt;
+  if (Math.hypot(x - f.x0, y - f.y0) > 8) f.moved = true;
+  const px = f.x, py = f.y;
+  f.x = x; f.y = y; f.t = tm;
+
+  if (twoFinger && twoFinger.ids.includes(e.pointerId)) {
+    const c = centroid(twoFinger.ids);
+    const dx = c.x - twoFinger.cx0, dy = c.y - twoFinger.cy0;
+    if (!twoFinger.active && !trans && Math.abs(dx) > 18 && Math.abs(dx) > 1.3 * Math.abs(dy)) {
+      twoFinger.active = true;
+      for (const id of twoFinger.ids) { const g = fingers.get(id); if (g) g.mode = 'swipe'; }
       beginTrans(dx < 0 ? -1 : 1);
     }
-    if (swipe.active && trans) {
-      trans.edge = trans.dir < 0 ? Math.min(geo.W, geo.W + dx) : Math.max(0, dx);
-    }
-    return;
+    if (twoFinger.active && trans) { trans.edge = edgeFromDrag(dx); return; }
   }
-  if (!touches.has(e.pointerId)) return;
-  // slide along the Dock: a glissando
-  const t = tileAt(e.clientX, e.clientY);
-  const current = touches.get(e.pointerId);
-  if (t && t !== current) { release(e.pointerId); press(t, e.pointerId); }
+  if (f.mode === 'edge') {
+    const dx = x - f.x0, dy = y - f.y0;
+    if (!trans && Math.abs(dx) > 14 && Math.abs(dx) > 1.3 * Math.abs(dy)) { f.mode = 'swipe'; beginTrans(dx < 0 ? -1 : 1); }
+    else if (Math.abs(dy) > 24) { f.mode = 'stir'; fluid.touchDown(x, y, f.hue); }
+  }
+  if (f.mode === 'swipe' && trans && !twoFinger) { trans.edge = edgeFromDrag(x - f.x0); return; }
+  if (f.mode === 'stir') fluid.touchMove(px, py, x, y, vx, vy, f.hue);
 }
+
 function onUp(e) {
-  if (swipe && swipe.id === e.pointerId) {
-    if (swipe.active && trans) {
-      const W = geo.W, edge = Math.min(W, Math.max(0, trans.edge));
-      const p = trans.dir < 0 ? (W - edge) / W : edge / W;
-      const flick = trans.vel * trans.dir < 0 ? 0 : Math.abs(trans.vel);
-      endTrans(e.type !== 'pointercancel' && (p > 0.3 || flick > 600));
-    }
-    swipe = null;
+  const f = fingers.get(e.pointerId);
+  if (!f) { release(e.pointerId); return; }
+  fingers.delete(e.pointerId);
+  if (f.mode === 'stir' && !f.moved && now() - f.t0 < 0.3) fluid.touchTap(f.x, f.y, f.hue);
+  if (twoFinger && twoFinger.ids.includes(e.pointerId)) {
+    if (twoFinger.active) finishSwipe(e.type === 'pointercancel');
+    twoFinger = null;
     return;
   }
-  release(e.pointerId);
+  if (f.mode === 'swipe') finishSwipe(e.type === 'pointercancel');
 }
 
-// ---------------------------------------------------------------- motion: tilt and shake
-
-let motionSign = 1, invertedVotes = 0;
-function onMotion(e) {
-  const a = e.accelerationIncludingGravity;
-  if (!a || a.x === null) return;
-  const angle = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
-  const c = Math.cos(angle), s = Math.sin(angle);
-  const rx = a.x * c + a.y * s, ry = -a.x * s + a.y * c;
-  // The spec says an upright phone reads +9.8 along y (the reading points up, away from gravity).
-  // Some browsers have it the other way round: if an upright phone reads strongly negative for a while, flip.
-  if (Math.abs(ry) > 6 && Math.abs(a.z || 0) < 6) {
-    invertedVotes += ry * motionSign < 0 ? 1 : -1;
-    invertedVotes = Math.max(-30, Math.min(30, invertedVotes));
-    if (invertedVotes >= 30) { motionSign = -motionSign; invertedVotes = 0; }
+/// Every frame: a finger resting in the liquid keeps it welling up.
+function holdFingers(dt) {
+  const tm = now();
+  for (const f of fingers.values()) {
+    if (f.mode !== 'stir') continue;
+    if (tm - f.t > 0.1 && tm - f.t0 > 0.25) fluid.touchHold(f.x, f.y, dt, tm - f.t0, f.hue);
   }
-  const j = e.acceleration || { x: 0, y: 0 };
-  const jx = ((j.x || 0) * c + (j.y || 0) * s) * motionSign;
-  const jy = (-(j.x || 0) * s + (j.y || 0) * c) * motionSign;
-  // up in the real world, on the screen: the ink floats that way
-  fluid.motion(rx * motionSign, ry * motionSign, jx, jy);
 }
 
 // ---------------------------------------------------------------- screen wake lock
@@ -716,7 +750,7 @@ function pickFrame(t0) {
   if (frames.length && frames[0][0] <= due) { frame = frames[0][1]; frameAt = frames[0][0] + syncDelay; }
 }
 function measureDelay() {
-  syncDelay = source === 'mic' || !ctx ? 0 : Math.min(0.5, (ctx.outputLatency || 0) + (ctx.baseLatency || 0));
+  syncDelay = source === 'mic' || viaMic || !ctx ? 0 : Math.min(0.5, (ctx.outputLatency || 0) + (ctx.baseLatency || 0));
 }
 
 function stopMic() {
@@ -753,6 +787,7 @@ async function reviveMic() {
 
 async function useSource(kind, opts = {}) {
   if (radio) radio.stop();
+  if (kind !== 'radio' || opts.station) { stopPlain(); viaMic = false; }
   if (files) files.stop();
   clearInterval(songTimer); songTitle = null;
   if (kind !== 'mic') stopMic();
@@ -764,7 +799,7 @@ async function useSource(kind, opts = {}) {
     try { connectMic(await openMic()); } catch (e) { micOn = false; }
   } else {
     await ensureAudio('playback');
-    if (kind === 'radio') await playStation(opts.station || station || STATIONS.find((s) => s.id === pref('docktave.station')) || STATIONS[0]);
+    if (kind === 'radio') await playStation(opts.station || defaultStation());
     else if (files.files.length) files.playIndex(opts.index || 0);
   }
   measureDelay();
@@ -773,6 +808,8 @@ async function useSource(kind, opts = {}) {
 }
 
 async function playStation(s) {
+  if (viaMic) { stopMic(); viaMic = false; }
+  if (plainFor !== s) primePlain(s);
   station = s;
   if (STATIONS.includes(s)) pref('docktave.station', s.id);
   stationState = 'connecting';
@@ -786,20 +823,63 @@ async function playStation(s) {
   setMediaMetadata();
   radio.play(s.url);
 }
+
+// ---- the safety net. Docktave reads the stream itself when the station allows it. When it doesn't, the
+// station still plays, from a plain audio player, and Docktave hears it through the microphone. The plain
+// player is started (muted) from the tap itself, because iPhone lets a page start sound only from a tap.
+const plain = document.createElement('audio');
+plain.setAttribute('playsinline', '');
+plain.preload = 'none';
+let plainFor = null;                // the station the plain player holds
+let viaMic = false;                 // the radio is being heard through the microphone
+function primePlain(s) {
+  if (!s) return;
+  try { plain.src = s.url; plain.muted = true; const p = plain.play(); if (p) p.catch(() => {}); plainFor = s; } catch (e) { plainFor = null; }
+}
+function stopPlain() {
+  plainFor = null;
+  try { plain.pause(); plain.removeAttribute('src'); plain.load(); } catch (e) { /* nothing playing */ }
+}
+async function playViaMic() {
+  if (plainFor !== station) primePlain(station);
+  plain.muted = false;
+  try { await plain.play(); } catch (e) { return false; }
+  viaMic = true;
+  setSessionType('play-and-record');
+  try { connectMic(await openMic()); } catch (e) { micOn = false; }
+  measureDelay();
+  return true;
+}
+const defaultStation = () => station || STATIONS.find((s) => s.id === pref('docktave.station')) || STATIONS[0];
+const RADIO_WORDS = {
+  blocked: 'The station blocks direct reading', offline: 'No internet connection', format: 'Unsupported stream format',
+  'no audio frames': 'Can’t decode this stream', decode: 'Can’t decode this stream', ended: 'The connection dropped',
+  network: 'The connection dropped',
+};
+function radioWords(detail) { return RADIO_WORDS[detail] || (detail && detail.startsWith('http') ? `Station unavailable (${detail.slice(5)})` : 'Can’t play here'); }
+
 let autoSkips = 0;                  // stations skipped in a row because they can't be played here
-function onRadioState(state, detail) {
+async function onRadioState(state, detail) {
   if (source !== 'radio') return;
+  if (state === 'playing') { autoSkips = 0; stopPlain(); if (viaMic) { stopMic(); viaMic = false; } }
   stationState = state === 'error' ? `error:${detail}` : state;
-  if (state === 'playing') autoSkips = 0;
   if (state === 'error' && station && detail !== 'stopped') {
     station.unavailable = detail;
-    // a station that doesn't let Docktave in: try the next one (once round the list)
-    const list = stationList.length ? stationList : STATIONS;
-    if (detail !== 'network' && detail !== 'ended' && autoSkips < list.length - 1) {
-      autoSkips++;
-      setTimeout(() => { if (source === 'radio' && stationState.startsWith('error')) nextItem(); }, 250);
+    const s = station;
+    // Docktave may not read it, but it can still play it, and listen
+    if (['blocked', 'format', 'no audio frames', 'decode'].includes(detail) && await playViaMic() && station === s) {
+      stationState = 'via-mic';
+      s.viaMic = true;
+    } else {
+      // nothing to be done with this one: try the next (once round the list)
+      const list = stationList.length ? stationList : STATIONS;
+      if (detail !== 'network' && detail !== 'ended' && detail !== 'offline' && autoSkips < list.length - 1) {
+        autoSkips++;
+        setTimeout(() => { if (source === 'radio' && stationState.startsWith('error')) nextItem(); }, 250);
+      }
     }
   }
+  measureDelay();
   updateHud(); updateSourcePanel();
 }
 function onFileState(state) {
@@ -810,8 +890,8 @@ function onFileState(state) {
 
 function togglePlay() {
   if (source === 'radio') {
-    if (stationState === 'paused' || stationState.startsWith('error')) playStation(station);
-    else { radio.stop(); stationState = 'paused'; }
+    if (stationState === 'paused' || stationState.startsWith('error')) { primePlain(station); playStation(station); }
+    else { radio.stop(); stopPlain(); if (viaMic) { stopMic(); viaMic = false; } stationState = 'paused'; }
   } else if (source === 'files') {
     if (files.playing) files.pause(); else if (files.files.length) files.resume(); else els.filePick.click();
   } else if (source === 'mic') {
@@ -824,7 +904,9 @@ function nextItem() {
   else if (source === 'radio') {
     const list = stationList.length ? stationList : STATIONS;
     const i = list.indexOf(station);
-    playStation(list[(i + 1) % list.length]);
+    const next = list[(i + 1) % list.length];
+    primePlain(next);
+    playStation(next);
   }
 }
 
@@ -852,6 +934,7 @@ let genreShown = null;
 function buildSourcePanel() {
   els.sourcePanel.querySelectorAll('[data-src]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.src === 'files' && !(files && files.files.length)) { els.filePick.click(); return; }
+    if (b.dataset.src === 'radio') primePlain(defaultStation());
     useSource(b.dataset.src);
   }));
   els.genres.innerHTML = '';
@@ -904,14 +987,15 @@ function updateSourcePanel() {
     els.stations.innerHTML = '';
     for (const s of stationList) {
       const b = document.createElement('button');
-      b.className = 'station' + (source === 'radio' && station === s ? ' on' : '') + (s.unavailable ? ' off' : '');
+      b.className = 'station' + (source === 'radio' && station === s ? ' on' : '') + (s.unavailable && !s.viaMic ? ' off' : '');
       const state = source === 'radio' && station === s
-        ? (stationState === 'playing' ? 'Playing' : stationState === 'paused' ? 'Paused' : stationState.startsWith('error') ? 'Can’t play here' : 'Tuning in…')
-        : (s.unavailable ? 'Can’t play here' : s.genre);
+        ? (stationState === 'playing' ? 'Playing' : stationState === 'via-mic' ? 'Playing · heard through the microphone'
+          : stationState === 'paused' ? 'Paused' : stationState.startsWith('error') ? radioWords(stationState.slice(6)) : 'Tuning in…')
+        : (s.viaMic ? `${s.genre} · through the microphone` : s.unavailable ? radioWords(s.unavailable) : s.genre);
       b.innerHTML = `<span class="sname"></span><span class="sgenre"></span>`;
       b.querySelector('.sname').textContent = s.name;
       b.querySelector('.sgenre').textContent = state;
-      b.addEventListener('click', async () => { if (source !== 'radio') await useSource('radio', { station: s }); else playStation(s); });
+      b.addEventListener('click', async () => { primePlain(s); if (source !== 'radio') await useSource('radio', { station: s }); else playStation(s); });
       els.stations.appendChild(b);
     }
   }
@@ -943,10 +1027,11 @@ function updateHud() {
     live = micOn && track && track.readyState === 'live' && !track.muted;
     label = !micOn ? 'Microphone off' : !live ? 'Microphone paused' : (k || 'Listening…');
   } else if (source === 'radio' && station) {
-    live = stationState === 'playing';
+    live = stationState === 'playing' || stationState === 'via-mic';
     label = stationState === 'playing' ? (songTitle || station.name)
+      : stationState === 'via-mic' ? `${songTitle || station.name} · mic`
       : stationState === 'paused' ? `${station.name} · paused`
-      : stationState.startsWith('error') ? `Can’t play ${station.name}` : 'Tuning in…';
+      : stationState.startsWith('error') ? radioWords(stationState.slice(6)) : 'Tuning in…';
   } else if (source === 'files') {
     live = !!(files && files.playing);
     label = fileState === 'loading' ? 'Loading…' : files && files.name ? files.name : 'Choose songs';
@@ -965,6 +1050,7 @@ function updateDiag() {
     `track ${track ? track.readyState + (track.muted ? ' muted' : '') : 'none'} · audio ${ctx ? ctx.state : '–'} · session ${sess}`,
     `screen ${screen.width}x${screen.height} · inner ${window.innerWidth}x${window.innerHeight} · vv ${window.visualViewport ? Math.round(window.visualViewport.height) : '–'} · doc ${document.documentElement.clientHeight} · paint ${geo.paintH}`,
     `source ${source || '–'} · delay ${(syncDelay * 1000).toFixed(0)} ms · buffer ${radio && radio.bufferSeconds !== undefined ? radio.bufferSeconds.toFixed(1) + ' s' : '–'} · decoder ${radio ? radio.decoderKind || '–' : '–'}`,
+    `radio ${radio && radio.stats ? `${radio.stats.stage} · ${(radio.stats.bytes / 1024).toFixed(0)} KB · ${radio.stats.frames} frames · ${(radio.stats.decoded / (ctx ? ctx.sampleRate : 48000)).toFixed(1)} s decoded` : '–'}${viaMic ? ' · via mic' : ''}`,
     `v${VERSION} · ${THEMES[theme].name}`,
   ].join('\n');
 }
@@ -1002,7 +1088,7 @@ function loop() {
   const dt = Math.min(1 / 20, Math.max(0, t0 - lastT));
   lastT = t0;
   pickFrame(t0);
-  if (running) stepPhysics(t0, dt);
+  if (running) { stepPhysics(t0, dt); holdFingers(dt); }
   updateTransition(dt);
   const sound = t0 - frameAt < 0.15 ? frame : silentFrame;
   fluid.update(dt, sound);
@@ -1014,15 +1100,6 @@ function loop() {
 
 async function start(kind, fileList) {
   els.startChoices.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  // iOS asks for motion separately, and only from a tap
-  try {
-    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-      const r = await DeviceMotionEvent.requestPermission();
-      if (r === 'granted') window.addEventListener('devicemotion', onMotion);
-    } else {
-      window.addEventListener('devicemotion', onMotion);
-    }
-  } catch (e) { /* no motion: the liquid floats straight up */ }
   await ensureAudio(kind === 'mic' ? 'play-and-record' : 'playback');
   if (kind === 'files' && fileList) files.setFiles(fileList);
   await useSource(kind);
@@ -1042,6 +1119,7 @@ async function start(kind, fileList) {
 els.startChoices.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => {
   const kind = b.dataset.start;
   if (kind === 'files') { els.filePick.click(); return; }      // the picker must open from the tap itself
+  if (kind === 'radio') primePlain(defaultStation());          // sound may only start from a tap
   start(kind);
 }));
 els.keyPill.addEventListener('click', () => { closePanel(); updateSourcePanel(); els.sourcePanel.classList.toggle('open'); });
@@ -1067,6 +1145,7 @@ document.addEventListener('visibilitychange', () => {
     setTimeout(() => { layout(); restoreViewport(); }, 350);
   } else {
     for (const id of [...touches.keys()]) release(id);
+    fingers.clear(); twoFinger = null;
   }
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());

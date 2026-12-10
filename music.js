@@ -133,18 +133,23 @@ export class RadioStream {
     const session = this.session;
     const abort = new AbortController();
     this.abort = abort;
+    this.stats = { bytes: 0, frames: 0, decoded: 0, stage: 'connecting' };
+    this.decoderKind = '–';
     this.onState('connecting');
     let res;
     try {
-      res = await fetch(url, { signal: abort.signal, cache: 'no-store' });
+      res = await fetch(url, { signal: abort.signal });
     } catch (e) {
-      if (session === this.session) this.onState('error', abort.signal.aborted ? 'stopped' : 'cors');
+      // A refused cross-site read and a network failure look the same from here; offline is told apart.
+      if (session === this.session) this.fail(abort.signal.aborted ? 'stopped' : navigator.onLine === false ? 'offline' : 'blocked');
       return;
     }
-    if (!res.ok || !res.body) { this.onState('error', `http ${res.status}`); return; }
+    if (session !== this.session) return;
+    if (!res.ok || !res.body) { this.fail(`http ${res.status}`); return; }
     const type = (res.headers.get('content-type') || '').toLowerCase();
+    if (type.includes('mpegurl') || type.includes('ogg') || type.includes('text/html')) { this.fail('format'); return; }
     const kind = type.includes('aac') || type.includes('mp4') ? 'aac' : 'mp3';
-    if (type.includes('mpegurl') || type.includes('ogg')) { this.onState('error', 'format'); return; }
+    this.stats.stage = 'receiving';
     this.onState('buffering');
     const splitter = new FrameSplitter(kind);
     const sink = await this.makeSink(kind, session);
@@ -153,16 +158,26 @@ export class RadioStream {
       for (;;) {
         const { done, value } = await reader.read();
         if (done || session !== this.session) break;
-        splitter.push(value, (frame, h) => sink(frame, h));
+        this.stats.bytes += value.length;
+        splitter.push(value, (frame, h) => { this.stats.frames++; sink(frame, h); });
+        // bytes but no audio frames in them: not a stream this player understands
+        if (this.stats.bytes > 200000 && this.stats.frames === 0) { this.fail('no audio frames'); reader.cancel().catch(() => {}); return; }
+        if (this.stats.frames > 400 && this.stats.decoded === 0 && this.decoderKind.startsWith('decodeAudioData')) { this.fail('decode'); reader.cancel().catch(() => {}); return; }
       }
-      if (session === this.session) this.onState('error', 'ended');
+      if (session === this.session) this.fail('ended');
     } catch (e) {
-      if (session === this.session) this.onState('error', 'network');
+      if (session === this.session) this.fail('network');
     }
+  }
+
+  fail(detail) {
+    if (this.stats) this.stats.stage = `failed: ${detail}`;
+    this.onState('error', detail);
   }
 
   /// Decoded samples (Float32 per channel, at `rate`) go to the player, resampled to the context's rate.
   post(l, r, rate) {
+    this.stats.decoded += l.length;
     const out = this.ctx.sampleRate;
     if (rate !== out) {
       const ratio = rate / out;
@@ -181,52 +196,62 @@ export class RadioStream {
     if (l.length) this.player.port.postMessage({ type: 'pcm', l, r }, [l.buffer, r.buffer]);
   }
 
+  /// The best decoder there is, and a way back: if WebCodecs fails on this stream (an error, or nothing
+  /// decoded after a few seconds of frames), the rest of it goes through decodeAudioData.
   async makeSink(kind, session) {
     this.rsPos = 0;
-    // 1. WebCodecs: frame by frame, gapless
-    if (typeof AudioDecoder !== 'undefined') {
-      const probe = { codec: kind === 'aac' ? 'mp4a.40.2' : 'mp3', sampleRate: 44100, numberOfChannels: 2 };
-      let ok = false;
-      try { ok = (await AudioDecoder.isConfigSupported(probe)).supported; } catch (e) { ok = false; }
-      if (ok) {
-        let configured = null, ts = 0;
-        const dec = new AudioDecoder({
-          output: (ad) => {
-            if (session !== this.session) { ad.close(); return; }
-            const n = ad.numberOfFrames;
-            const l = new Float32Array(n);
-            ad.copyTo(l, { planeIndex: 0, format: 'f32-planar' });
-            let r = l;
-            if (ad.numberOfChannels > 1) { r = new Float32Array(n); ad.copyTo(r, { planeIndex: 1, format: 'f32-planar' }); }
-            const rate = ad.sampleRate;
-            ad.close();
-            this.post(l, r, rate);
-          },
-          error: (e) => { console.warn('decoder', e && e.message); },
-        });
-        this.decoder = dec;
-        this.decoderKind = 'WebCodecs';
-        return (frame, h) => {
-          if (dec.state === 'closed') return;
-          const cfg = `${h.sampleRate}/${h.channels}`;
-          if (configured !== cfg) {
-            dec.configure({ codec: probe.codec, sampleRate: h.sampleRate, numberOfChannels: h.channels });
-            configured = cfg;
-          }
-          dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: ts, data: frame }));
-          ts += Math.round(h.samples / h.sampleRate * 1e6);
-        };
-      }
-    }
-    this.decoderKind = 'decodeAudioData';
-    // 2. decodeAudioData on runs of ~0.8 s; each run starts with the previous run's last two frames, and
-    // what they decode to is dropped (the decoder's start-up), so the runs join without a gap.
+    const fallback = this.fallbackSink(session);
+    let useFallback = true;
+    const wc = await this.webCodecsSink(kind, session, () => {
+      if (useFallback) return;
+      useFallback = true;
+      this.decoderKind = 'decodeAudioData (WebCodecs failed)';
+    });
+    if (wc) { useFallback = false; this.decoderKind = 'WebCodecs'; } else this.decoderKind = 'decodeAudioData';
+    let frames = 0;
+    return (frame, h) => {
+      frames++;
+      if (!useFallback && frames > 120 && this.stats.decoded === 0) { useFallback = true; this.decoderKind = 'decodeAudioData (WebCodecs silent)'; }
+      if (useFallback) fallback(frame, h); else wc(frame, h);
+    };
+  }
+
+  async webCodecsSink(kind, session, onFail) {
+    if (typeof AudioDecoder === 'undefined' || typeof EncodedAudioChunk === 'undefined') return null;
+    const codec = kind === 'aac' ? 'mp4a.40.2' : 'mp3';
+    try { if (!(await AudioDecoder.isConfigSupported({ codec, sampleRate: 44100, numberOfChannels: 2 })).supported) return null; } catch (e) { return null; }
+    let configured = null, ts = 0, dec = null;
+    const make = () => new AudioDecoder({
+      output: (ad) => {
+        try {
+          if (session === this.session) { const [l, r] = channels(ad); this.post(l, r, ad.sampleRate); }
+        } catch (e) { onFail(); }
+        ad.close();
+      },
+      error: () => onFail(),
+    });
+    try { dec = make(); } catch (e) { return null; }
+    this.decoder = dec;
+    return (frame, h) => {
+      if (!dec || dec.state === 'closed') { onFail(); return; }
+      const cfg = `${h.sampleRate}/${h.channels}`;
+      try {
+        if (configured !== cfg) { dec.configure({ codec, sampleRate: h.sampleRate, numberOfChannels: h.channels }); configured = cfg; }
+        dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: ts, data: frame }));
+      } catch (e) { onFail(); }
+      ts += Math.round(h.samples / h.sampleRate * 1e6);
+    };
+  }
+
+  /// decodeAudioData on runs of ~0.8 s; each run starts with the previous run's last two frames, and what
+  /// they decode to is dropped (the decoder's start-up), so the runs join without a gap.
+  fallbackSink(session) {
     const OVERLAP = 2;
     let run = [], tail = [], busy = Promise.resolve();
     return (frame, h) => {
       run.push(frame.slice());
       if (run.length * h.samples / h.sampleRate < 0.8) return;
-      const skipN = tail.length;                 // frames repeated from the previous run
+      const skipN = tail.length;
       const frames = tail.concat(run);
       tail = run.slice(-OVERLAP);
       run = [];
@@ -239,11 +264,37 @@ export class RadioStream {
           const skip = Math.min(buf.length, Math.round(skipN * h.samples / h.sampleRate * buf.sampleRate));
           const l = buf.getChannelData(0).slice(skip);
           const r = (buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)).slice(skip);
-          if (session === this.session) this.player.port.postMessage({ type: 'pcm', l, r }, [l.buffer, r.buffer]);
+          if (session === this.session) this.post(l, r, buf.sampleRate);
         } catch (e) { /* skip this run */ }
       });
     };
   }
+}
+
+/// The left and right channels of a decoded block, as Float32, whatever sample format the decoder chose.
+function channels(ad) {
+  const n = ad.numberOfFrames, ch = ad.numberOfChannels;
+  try {
+    const l = new Float32Array(n); ad.copyTo(l, { planeIndex: 0, format: 'f32-planar' });
+    let r = l;
+    if (ch > 1) { r = new Float32Array(n); ad.copyTo(r, { planeIndex: 1, format: 'f32-planar' }); }
+    return [l, r];
+  } catch (e) { /* convert by hand below */ }
+  const f = ad.format || '';
+  const planar = f.endsWith('-planar');
+  const read = (Ctor, scale, plane, count) => { const a = new Ctor(count); ad.copyTo(a, { planeIndex: plane }); return Float32Array.from(a, (v) => v * scale); };
+  const typed = f.startsWith('s16') ? [Int16Array, 1 / 32768] : f.startsWith('s32') ? [Int32Array, 1 / 2147483648]
+    : f.startsWith('u8') ? [Uint8Array, 1 / 128] : [Float32Array, 1];
+  const [Ctor, scale] = typed;
+  let l, r;
+  if (planar) { l = read(Ctor, scale, 0, n); r = ch > 1 ? read(Ctor, scale, 1, n) : l; }
+  else {
+    const all = read(Ctor, scale, 0, n * ch);
+    l = new Float32Array(n); r = new Float32Array(n);
+    for (let i = 0; i < n; i++) { l[i] = all[i * ch]; r[i] = ch > 1 ? all[i * ch + 1] : all[i * ch]; }
+  }
+  if (f.startsWith('u8')) { for (let i = 0; i < n; i++) { l[i] -= 1; if (r !== l) r[i] -= 1; } }
+  return [l, r];
 }
 
 // ---------------------------------------------------------------- songs from Files
