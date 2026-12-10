@@ -5,7 +5,7 @@ import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
 
-export const VERSION = '0.3.1';
+export const VERSION = '0.3.2';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -739,6 +739,7 @@ function updateDiag() {
     `mic ${ok && f.inputDb !== undefined ? f.inputDb.toFixed(0) : '–'} dB · room ${ok && f.floorDb !== undefined ? f.floorDb.toFixed(0) : '–'} dB · ${ok && f.silent ? 'quiet' : 'music'}`,
     `level ${(+(f.level || 0)).toFixed(2)} · magnet ${(+(f.magnet || 0)).toFixed(2)} · beats ${beatCount.join('/')}`,
     `track ${track ? track.readyState + (track.muted ? ' muted' : '') : 'none'} · audio ${ctx ? ctx.state : '–'} · session ${sess}`,
+    `screen ${screen.width}x${screen.height} · inner ${window.innerWidth}x${window.innerHeight} · vv ${window.visualViewport ? Math.round(window.visualViewport.height) : '–'} · doc ${document.documentElement.clientHeight}`,
     `v${VERSION} · ${THEMES[theme].name}`,
   ].join('\n');
 }
