@@ -44,7 +44,7 @@ function hsb(h, s, v) {
 }
 const COLORS = Array.from({ length: 12 }, (_, i) => hsb((28 + ((i * 5) % 12) * 27.5) / 360, 0.72, 1));
 
-const SOUNDS = [
+export const SOUNDS = [
   { name: 'Piano', color: COLORS[0] },
   { name: 'E-Piano', color: COLORS[1] },
   { name: 'Music Box', color: COLORS[2] },
@@ -56,7 +56,10 @@ export class Piano {
   constructor(ctx) {
     this.ctx = ctx;
     this.out = ctx.createGain();
-    this.out.gain.value = 0.55;
+    let vol = 0.8;
+    try { const v = parseFloat(localStorage.getItem('docktave.volume')); if (v >= 0 && v <= 1) vol = v; } catch (e) { /* private */ }
+    this.volume = vol;
+    this.applyVolume();
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.2;
     this.out.connect(comp).connect(ctx.destination);
@@ -67,6 +70,22 @@ export class Piano {
   }
 
   get sound() { return SOUNDS[this.choice]; }
+
+  choose(i) {
+    this.choice = Math.min(SOUNDS.length - 1, Math.max(0, i));
+    try { localStorage.setItem('docktave.sound', String(this.choice)); } catch (e) { /* ignore */ }
+    return this.sound;
+  }
+
+  setVolume(v) {
+    this.volume = Math.min(1, Math.max(0, v));
+    try { localStorage.setItem('docktave.volume', String(this.volume)); } catch (e) { /* ignore */ }
+    this.applyVolume();
+  }
+  applyVolume() {
+    // a gentle curve: equal steps sound like equal steps (as on the Mac)
+    this.out.gain.setTargetAtTime(0.75 * this.volume * this.volume, this.ctx.currentTime, 0.03);
+  }
 
   step(d) {
     const n = SOUNDS.length;

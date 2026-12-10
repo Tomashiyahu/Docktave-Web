@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Docktave</title>
-<meta name="description" content="A glass Dock that dances to the music around you, and plays like a piano.">
+<meta name="description" content="A Dock that dances to the music around you, and plays like a piano.">
 <meta name="theme-color" content="#0b0a18">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -18,32 +18,40 @@
 <body>
 <div id="safeProbe"></div>
 
-<div id="wallpaper">
-  <div class="blob b1"></div>
-  <div class="blob b2"></div>
-  <div class="blob b3"></div>
-  <div class="blob b4"></div>
-  <div id="pulse"></div>
-</div>
-
-<div id="hud">
-  <button id="keyPill" class="pill" aria-label="Show what the microphone hears"><span id="micDot" class="dot"></span><span id="keyLabel">Docktave</span></button>
-  <button id="sound" class="pill" aria-label="Change the piano sound"><span id="soundName">Piano</span></button>
-</div>
-
-<div id="tip"></div>
-<pre id="diag"></pre>
-
+<!-- the scene of each theme, the liquid over all of it, then the Dock -->
+<div id="art"></div>
+<canvas id="liquid"></canvas>
 <div id="stage">
-  <div id="glass"><canvas id="liquid"></canvas></div>
+  <div id="glass"></div>
   <div id="shadows"></div>
   <div id="icons"></div>
 </div>
+<div id="pane"></div>
+
+<div id="hud">
+  <button id="keyPill" class="pill" aria-label="Show what the microphone hears"><span id="micDot" class="dot"></span><span id="keyLabel">Docktave</span></button>
+  <button id="pianoBtn" class="iconbtn" aria-label="Piano sound and volume">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M8.8 4.5v15M15.2 4.5v15" stroke="currentColor" stroke-width="1.3"/>
+      <rect x="7.1" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/>
+      <rect x="13.5" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/>
+    </svg>
+  </button>
+</div>
+<div id="panel">
+  <div class="panel-title">Piano</div>
+  <div id="soundList"></div>
+  <label class="vol"><span>Volume</span><input id="volume" type="range" min="0" max="1" step="0.05"></label>
+</div>
+<div id="toast"></div>
+<div id="tip"></div>
+<pre id="diag"></pre>
 
 <div id="start">
   <div class="card">
     <h1>Docktave</h1>
-    <p>Play music near the phone and the Dock dances to it.<br>Touch an icon to play a note in the song’s key.</p>
+    <p>Play music near the phone and the Dock dances to it.<br>Touch an icon to play a note in the song’s key.<br>Swipe sideways to change the scene.</p>
     <button id="startButton">Start</button>
     <p class="small">The microphone is used only to listen to the beat, on this phone. Nothing is recorded or sent.</p>
     <p id="hint" class="small"></p>

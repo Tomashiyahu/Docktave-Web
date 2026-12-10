@@ -2,10 +2,10 @@
 // The physics is Docktave 1.59's (Taeem 5.138's music physics, made tighter), ported from Swift.
 
 import { FluidView } from './fluid.js';
-import { Piano, KeyFinder } from './piano.js';
-import { ICONS } from './icons.js';
+import { Piano, KeyFinder, SOUNDS } from './piano.js';
+import { THEMES } from './themes.js';
 
-export const VERSION = '0.2';
+export const VERSION = '0.3';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -70,7 +70,7 @@ class GrooveLock {
 
 // ---- A tile: one icon on the Dock ----
 class Tile {
-  constructor(index, icon) {
+  constructor(index) {
     this.index = index;
     this.seed = index * 13 + 5;
     const seed = this.seed;
@@ -86,38 +86,28 @@ class Tile {
     this.ejectAt = null;
     this.x = 0;
     this.ceiling = 400;
+    this.angle = (seed * 37) % 360;
+    this.skin = -1;
 
     this.shadow = document.createElement('div');
     this.shadow.className = 'shadow';
     this.el = document.createElement('div');
     this.el.className = 'icon';
-    const img = document.createElement('img');
-    img.src = icon.url;
-    img.alt = '';
-    img.draggable = false;
-    this.el.appendChild(img);
+    this.img = document.createElement('img');
+    this.img.alt = '';
+    this.img.draggable = false;
+    this.el.appendChild(this.img);
   }
 }
 
 // ---- The app ----
+const $ = (id) => document.getElementById(id);
 const els = {
-  stage: document.getElementById('stage'),
-  glass: document.getElementById('glass'),
-  liquid: document.getElementById('liquid'),
-  icons: document.getElementById('icons'),
-  shadows: document.getElementById('shadows'),
-  start: document.getElementById('start'),
-  startButton: document.getElementById('startButton'),
-  hint: document.getElementById('hint'),
-  keyLabel: document.getElementById('keyLabel'),
-  micDot: document.getElementById('micDot'),
-  sound: document.getElementById('sound'),
-  soundName: document.getElementById('soundName'),
-  safe: document.getElementById('safeProbe'),
-  tip: document.getElementById('tip'),
-  diag: document.getElementById('diag'),
-  keyPill: document.getElementById('keyPill'),
-  pulse: document.getElementById('pulse'),
+  art: $('art'), liquid: $('liquid'), stage: $('stage'), glass: $('glass'), icons: $('icons'), shadows: $('shadows'),
+  pane: $('pane'), start: $('start'), startButton: $('startButton'), hint: $('hint'),
+  keyPill: $('keyPill'), keyLabel: $('keyLabel'), micDot: $('micDot'),
+  pianoBtn: $('pianoBtn'), panel: $('panel'), soundList: $('soundList'), volume: $('volume'),
+  toast: $('toast'), safe: $('safeProbe'), tip: $('tip'), diag: $('diag'),
 };
 
 const fluid = new FluidView(els.liquid);
@@ -140,10 +130,32 @@ let key = null, keyNotes = KeyFinder.notes(0, false, 12), lastKeyLook = 0;
 // touches: pointerId -> tile
 const touches = new Map();
 
+// themes
+let theme = 0;
+try { theme = Math.min(THEMES.length - 1, Math.max(0, parseInt(localStorage.getItem('docktave.theme') || '0', 10) || 0)); } catch (e) { /* private */ }
+const artLayers = THEMES.map((th) => { const d = document.createElement('div'); d.className = `layer art-${th.id}`; els.art.appendChild(d); return d; });
+const skinLayers = THEMES.map((th) => { const d = document.createElement('div'); d.className = `skin skin-${th.id}`; els.glass.appendChild(d); return d; });
+let trans = null;         // a theme change in progress (the glass pane)
+let builtFor = '';
+
 // ---------------------------------------------------------------- layout
 
+/// The whole screen's height. A Home Screen web app on iPhone can report a viewport a little shorter than
+/// the screen (the strip under the Home indicator): everything is laid out on the real screen instead.
+function screenHeight() {
+  const ih = window.innerHeight;
+  const standaloneNow = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  if (standaloneNow && /iPhone|iPad|iPod/.test(navigator.userAgent) && screen.width && screen.height) {
+    const landscape = window.innerWidth > ih;
+    const full = landscape ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    if (full > ih && full - ih < 140) return full;
+  }
+  return ih;
+}
+
 function layout() {
-  const W = window.innerWidth, H = window.innerHeight;
+  const W = window.innerWidth, H = screenHeight();
+  document.documentElement.style.setProperty('--fullH', `${H}px`);
   const cs = getComputedStyle(els.safe);
   const safeB = parseFloat(cs.paddingBottom) || 0, safeT = parseFloat(cs.paddingTop) || 0;
   const landscape = W > H;
@@ -155,23 +167,31 @@ function layout() {
   const glassW = count * cell + 2 * pad;
   const glassH = cell + pad * 0.9;
   const glassLeft = (W - glassW) / 2;
-  const glassBottom = safeB + (landscape ? 8 : 10);
+  const glassBottom = Math.max(safeB, landscape ? 8 : 20) + (landscape ? 8 : 10);
   const restBottom = glassBottom + (glassH - icon) / 2;
   const hudBottom = safeT + 64;
   const ceiling = Math.max(120, H - restBottom - icon - Physics.topMargin - hudBottom);
   S = Math.min(1.15, Math.max(0.4, ceiling / MAC_CEILING));
   geo = { W, H, count, cell, pad, icon, glassW, glassH, glassLeft, glassBottom, restBottom, ceiling,
-          radius: glassH * 0.36 };
+          glassTop: H - glassBottom - glassH, restTop: H - restBottom - icon, radius: glassH * 0.36 };
 
   const g = els.glass.style;
-  g.left = `${glassLeft}px`; g.bottom = `${glassBottom}px`;
+  g.left = `${glassLeft}px`; g.top = `${geo.glassTop}px`;
   g.width = `${glassW}px`; g.height = `${glassH}px`;
-  g.borderRadius = `${geo.radius}px`;
-  fluid.resize(glassW, glassH, geo.radius);
+  fluid.resize(W, H, { left: glassLeft, top: geo.glassTop, width: glassW });
+
+  const sig = `${W}x${H}x${count}`;
+  if (sig !== builtFor) {
+    builtFor = sig;
+    THEMES.forEach((th, i) => {
+      artLayers[i].innerHTML = th.art(W, H);
+      skinLayers[i].innerHTML = th.skin(glassW, glassH, geo.radius);
+    });
+  }
 
   if (tiles.length !== count) {
     for (const t of tiles) { t.el.remove(); t.shadow.remove(); }
-    tiles = Array.from({ length: count }, (_, i) => new Tile(i, ICONS[i % ICONS.length]));
+    tiles = Array.from({ length: count }, (_, i) => new Tile(i));
     for (const t of tiles) { els.shadows.appendChild(t.shadow); els.icons.appendChild(t.el); }
     keyNotes = KeyFinder.notes(key ? key.tonic : 0, key ? key.minor : false, count);
   }
@@ -180,12 +200,112 @@ function layout() {
     t.ceiling = ceiling;
     for (const e of [t.el, t.shadow]) {
       e.style.left = `${t.x - icon / 2}px`;
-      e.style.bottom = `${restBottom}px`;
+      e.style.top = `${geo.restTop}px`;
       e.style.width = `${icon}px`;
       e.style.height = `${icon}px`;
-      e.style.borderRadius = `${icon * 0.22}px`;
+    }
+    setSkin(t, t.skin < 0 ? theme : t.skin, false);
+  });
+  showTheme();
+}
+
+// ---------------------------------------------------------------- themes
+
+function setSkin(t, i, hop) {
+  const th = THEMES[i];
+  if (t.skin !== i) {
+    t.img.src = th.icons[t.index % th.icons.length];
+    t.skin = i;
+    if (hop && t.y <= 1 && t.vy <= 0 && t.hold === 0) {
+      // the glass passes over it: it changes, with a little hop
+      t.vy = Math.sqrt(2 * Physics.gravity * S * t.weight * 26 * S);
+      t.squash = 0.16; t.squashV = -6;
+    }
+  }
+  t.el.classList.toggle('round', th.round);
+  t.shadow.style.borderRadius = th.round ? '50%' : `${geo.icon * 0.22}px`;
+}
+
+/// Which layers show: the theme, and during a change also the one sliding in (on top).
+function showTheme() {
+  THEMES.forEach((th, i) => {
+    const on = i === theme || (trans && i === trans.to);
+    for (const l of [artLayers[i], skinLayers[i]]) {
+      l.style.display = on ? '' : 'none';
+      l.style.zIndex = trans && i === trans.to ? '2' : '1';
+      if (!trans) l.style.clipPath = '';
     }
   });
+  const base = THEMES[trans ? trans.to : theme].base;
+  document.documentElement.style.background = THEMES[theme].base;
+  document.body.style.background = trans ? base : THEMES[theme].base;
+  fluid.setLook(THEMES[theme], trans ? THEMES[trans.to] : null, 0);
+}
+
+function paneWidth() { return Math.max(110, geo.W * 0.32); }
+
+function beginTrans(dir) {
+  const n = THEMES.length;
+  const to = (theme + (dir < 0 ? 1 : -1) + n) % n;
+  trans = { from: theme, to, dir, edge: dir < 0 ? geo.W : 0, lastEdge: dir < 0 ? geo.W : 0, vel: 0, dragging: true, target: 0, complete: false };
+  els.pane.style.width = `${paneWidth()}px`;
+  els.pane.classList.add('on');
+  showTheme();
+}
+
+function endTrans(complete, dt) {
+  const half = paneWidth() / 2 + 24;
+  trans.dragging = false;
+  trans.complete = complete;
+  const W = geo.W;
+  trans.target = trans.dir < 0 ? (complete ? -half : W + half) : (complete ? W + half : -half);
+}
+
+function updateTransition(dt) {
+  if (!trans) return;
+  const W = geo.W;
+  if (!trans.dragging) {
+    trans.edge += (trans.target - trans.edge) * (1 - Math.exp(-dt * 9));
+    if (Math.abs(trans.target - trans.edge) < 2) {
+      const done = trans;
+      if (done.complete) {
+        theme = done.to;
+        try { localStorage.setItem('docktave.theme', String(theme)); } catch (e) { /* ignore */ }
+        toast(THEMES[theme].name);
+      }
+      trans = null;
+      els.pane.classList.remove('on');
+      for (const t of tiles) setSkin(t, theme, false);
+      showTheme();
+      return;
+    }
+  }
+  const edge = trans.edge, dir = trans.dir;
+  trans.vel = dt > 0 ? (edge - trans.lastEdge) / dt : 0;
+  trans.lastEdge = edge;
+  if (Math.abs(trans.vel) > 40) fluid.stir(Math.min(W, Math.max(0, edge)), trans.vel);
+  const e = Math.min(W, Math.max(0, edge));
+  const p = dir < 0 ? (W - e) / W : e / W;
+  // the new scene on one side of the edge, the old one on the other
+  const fromArt = artLayers[trans.from].style, toArt = artLayers[trans.to].style;
+  if (dir < 0) { toArt.clipPath = `inset(0 0 0 ${e}px)`; fromArt.clipPath = `inset(0 ${W - e}px 0 0)`; }
+  else { toArt.clipPath = `inset(0 ${W - e}px 0 0)`; fromArt.clipPath = `inset(0 0 0 ${e}px)`; }
+  const gw = geo.glassW, local = Math.min(gw + 30, Math.max(-30, edge - geo.glassLeft));
+  const fromSkin = skinLayers[trans.from].style, toSkin = skinLayers[trans.to].style;
+  if (dir < 0) { toSkin.clipPath = `inset(-400px -30px -400px ${local}px)`; fromSkin.clipPath = `inset(-400px ${gw - local}px -400px -30px)`; }
+  else { toSkin.clipPath = `inset(-400px ${gw - local}px -400px -30px)`; fromSkin.clipPath = `inset(-400px -30px -400px ${local}px)`; }
+  els.pane.style.transform = `translate3d(${edge - paneWidth() / 2}px, 0, 0)`;
+  for (const t of tiles) setSkin(t, (dir < 0 ? t.x > edge : t.x < edge) ? trans.to : trans.from, true);
+  fluid.setLook(THEMES[trans.from], THEMES[trans.to], smooth(p));
+  document.documentElement.style.background = THEMES[p > 0.5 ? trans.to : trans.from].base;
+}
+
+let toastTimer = 0;
+function toast(text) {
+  els.toast.textContent = text;
+  els.toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.remove('show'), 1600);
 }
 
 /// How far an icon is from the middle of the Dock: 0 = centre, 1 = end.
@@ -211,7 +331,7 @@ function stepPhysics(t0, dt) {
   // held icons keep the liquid welling up under them
   for (const t of tiles) {
     if (t.hold > 0 && t0 - t.holdSince > 0.12) {
-      fluid.sustain((t.x - geo.glassLeft) / geo.glassW, smooth((t0 - t.holdSince) / 1.2), dt);
+      fluid.sustain(t.x, smooth((t0 - t.holdSince) / 1.2), dt);
     }
   }
   // the song's key, every two seconds
@@ -339,14 +459,22 @@ function stepPhysics(t0, dt) {
   }
 }
 
-function render() {
+function render(dt) {
   for (const t of tiles) {
     const sq = t.squash;
     t.el.style.transform = `translate3d(0, ${-t.y.toFixed(2)}px, 0) scale(${(1 + sq).toFixed(4)}, ${(1 - sq).toFixed(4)})`;
     t.shadow.style.opacity = (Physics.shadowAlpha * smooth(t.y / (24 * S))).toFixed(3);
+    const spin = t.skin >= 0 ? THEMES[t.skin].spin : 0;
+    if (spin) {
+      // wheels spin with their flight; rings turn a little
+      t.angle = (t.angle + dt * Math.abs(t.vy) / S * 0.35 * spin) % 360;
+      t.img.style.transform = `rotate(${t.angle.toFixed(1)}deg)`;
+    } else if (t.img.style.transform) t.img.style.transform = '';
+    // a flying icon drags the liquid with it
+    if (running && Math.abs(t.vy) > 150 * S) fluid.wake(t.x, geo.restTop + geo.icon / 2 - t.y, 0, -t.vy);
   }
-  const level = t0Level();
-  els.pulse.style.opacity = (0.25 + 0.75 * level).toFixed(3);
+  const pulse = artLayers[0].querySelector('.pulse');
+  if (pulse) pulse.style.opacity = (0.25 + 0.75 * Math.min(1, fluid.state.level * 1.4)).toFixed(3);
   // the dot shows what the microphone hears
   if (micOn && now() - frameAt < 0.3 && frame.inputDb !== undefined) {
     const lit = clamp01((frame.inputDb + 70) / 45);
@@ -356,18 +484,17 @@ function render() {
   if (++diagTick % 10 === 0) updateDiag();
 }
 let diagTick = 0;
-function t0Level() { return Math.min(1, fluid.state.level * 1.4); }
 
 // ---------------------------------------------------------------- the piano under the fingers
 
 function tileAt(x, y) {
-  const top = geo.H - (geo.glassBottom + geo.glassH) - 14;
-  const bottom = geo.H - geo.glassBottom + 14;
+  const top = geo.glassTop - 14;
+  const bottom = geo.glassTop + geo.glassH + 14;
   for (const t of tiles) {
     const half = geo.cell / 2;
     if (x < t.x - half || x >= t.x + half) continue;
     if (y >= top && y <= bottom) return t;                       // its place on the Dock
-    const iconTop = geo.H - geo.restBottom - geo.icon - t.y;     // or the icon itself, in flight
+    const iconTop = geo.restTop - t.y;                           // or the icon itself, in flight
     if (y >= iconTop - 8 && y <= iconTop + geo.icon + 8) return t;
   }
   return null;
@@ -377,7 +504,7 @@ function press(t, id) {
   const t0 = now();
   const note = keyNotes[t.index] ?? 60;
   if (piano) piano.noteOn(t.index, note, 0.85);
-  fluid.note((t.x - geo.glassLeft) / geo.glassW, 0.8);
+  fluid.note(t.x, 0.8);
   // a tap from below, like a hammer on a string, never more than the music's own big jumps
   const vary = 0.92 + 0.16 * ((t.seed * 29) % 10) / 10;
   const h = Math.min(t.ceiling * 0.8, Physics.keyPeak * S * vary * t.gain);
@@ -397,28 +524,55 @@ function release(id) {
   const t = touches.get(id);
   if (!t) return;
   touches.delete(id);
-  // another finger may still hold the same icon
-  for (const other of touches.values()) if (other === t) return;
+  for (const other of touches.values()) if (other === t) return;   // another finger still holds it
   t.hold = 0;
   t.el.classList.remove('held');
   if (piano) piano.noteOff(t.index);
 }
 
+// a sideways swipe anywhere off the icons: the glass pane, and the next theme
+let swipe = null;
+
 function onDown(e) {
   if (!running) return;
+  if (e.target.closest && e.target.closest('button, input, #panel')) return;
+  closePanel();
   const t = tileAt(e.clientX, e.clientY);
-  if (!t) return;
-  e.preventDefault();
-  press(t, e.pointerId);
+  if (t) { e.preventDefault(); press(t, e.pointerId); return; }
+  if (!trans) swipe = { id: e.pointerId, x0: e.clientX, y0: e.clientY, active: false };
 }
 function onMove(e) {
-  if (!running || !touches.has(e.pointerId)) return;
+  if (!running) return;
+  if (swipe && swipe.id === e.pointerId) {
+    const dx = e.clientX - swipe.x0, dy = e.clientY - swipe.y0;
+    if (!swipe.active && Math.abs(dx) > 14 && Math.abs(dx) > 1.3 * Math.abs(dy) && !trans) {
+      swipe.active = true;
+      beginTrans(dx < 0 ? -1 : 1);
+    }
+    if (swipe.active && trans) {
+      trans.edge = trans.dir < 0 ? Math.min(geo.W, geo.W + dx) : Math.max(0, dx);
+    }
+    return;
+  }
+  if (!touches.has(e.pointerId)) return;
   // slide along the Dock: a glissando
   const t = tileAt(e.clientX, e.clientY);
   const current = touches.get(e.pointerId);
   if (t && t !== current) { release(e.pointerId); press(t, e.pointerId); }
 }
-function onUp(e) { release(e.pointerId); }
+function onUp(e) {
+  if (swipe && swipe.id === e.pointerId) {
+    if (swipe.active && trans) {
+      const W = geo.W, edge = Math.min(W, Math.max(0, trans.edge));
+      const p = trans.dir < 0 ? (W - edge) / W : edge / W;
+      const flick = trans.vel * trans.dir < 0 ? 0 : Math.abs(trans.vel);
+      endTrans(e.type !== 'pointercancel' && (p > 0.3 || flick > 600));
+    }
+    swipe = null;
+    return;
+  }
+  release(e.pointerId);
+}
 
 // ---------------------------------------------------------------- motion: tilt and shake
 
@@ -429,19 +583,18 @@ function onMotion(e) {
   const angle = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
   const c = Math.cos(angle), s = Math.sin(angle);
   const rx = a.x * c + a.y * s, ry = -a.x * s + a.y * c;
-  // The spec says an upright phone reads +9.8 along y. Some browsers have it the other way round:
-  // if an upright phone reads strongly negative for a while, flip.
+  // The spec says an upright phone reads +9.8 along y (the reading points up, away from gravity).
+  // Some browsers have it the other way round: if an upright phone reads strongly negative for a while, flip.
   if (Math.abs(ry) > 6 && Math.abs(a.z || 0) < 6) {
     invertedVotes += ry * motionSign < 0 ? 1 : -1;
     invertedVotes = Math.max(-30, Math.min(30, invertedVotes));
     if (invertedVotes >= 30) { motionSign = -motionSign; invertedVotes = 0; }
   }
-  const gx = rx * motionSign;
   const j = e.acceleration || { x: 0, y: 0 };
   const jx = ((j.x || 0) * c + (j.y || 0) * s) * motionSign;
   const jy = (-(j.x || 0) * s + (j.y || 0) * c) * motionSign;
-  // the reading points away from gravity: the ink slides the other way, downhill
-  fluid.motion(-gx, 0, jx, jy);
+  // up in the real world, on the screen: the ink floats that way
+  fluid.motion(rx * motionSign, ry * motionSign, jx, jy);
 }
 
 // ---------------------------------------------------------------- screen wake lock
@@ -506,7 +659,7 @@ async function startAudio() {
   ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
   await ctx.resume();
   piano = new Piano(ctx);
-  updateSound();
+  updatePanel();
   if (stream) {
     try {
       await ctx.audioWorklet.addModule('analyzer-worklet.js');
@@ -547,7 +700,7 @@ function showTip(again) {
   tipTimer = setTimeout(() => els.tip.classList.remove('show'), 9000);
 }
 
-// ---------------------------------------------------------------- HUD
+// ---------------------------------------------------------------- HUD and the piano panel
 
 let showDiag = false;
 function updateHud() {
@@ -567,13 +720,34 @@ function updateDiag() {
     `mic ${ok && f.inputDb !== undefined ? f.inputDb.toFixed(0) : '–'} dB · room ${ok && f.floorDb !== undefined ? f.floorDb.toFixed(0) : '–'} dB · ${ok && f.silent ? 'quiet' : 'music'}`,
     `level ${(+(f.level || 0)).toFixed(2)} · magnet ${(+(f.magnet || 0)).toFixed(2)} · beats ${beatCount.join('/')}`,
     `track ${track ? track.readyState + (track.muted ? ' muted' : '') : 'none'} · audio ${ctx ? ctx.state : '–'} · session ${sess}`,
-    `v${VERSION}`,
+    `v${VERSION} · ${THEMES[theme].name}`,
   ].join('\n');
 }
 const beatCount = [0, 0, 0, 0];
-function updateSound() {
-  if (piano) els.soundName.textContent = piano.sound.name;
+
+function buildPanel() {
+  els.soundList.innerHTML = '';
+  SOUNDS.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.className = 'sound';
+    b.innerHTML = `<span class="swatch" style="background:rgb(${s.color.map((c) => Math.round(c * 255)).join(',')})"></span>${s.name}`;
+    b.addEventListener('click', () => {
+      if (!piano) return;
+      piano.choose(i);
+      fluid.colorWave(s.color);
+      updatePanel();
+    });
+    els.soundList.appendChild(b);
+  });
+  els.volume.addEventListener('input', () => { if (piano) piano.setVolume(parseFloat(els.volume.value)); });
 }
+function updatePanel() {
+  const choice = piano ? piano.choice : 0;
+  [...els.soundList.children].forEach((b, i) => b.classList.toggle('on', i === choice));
+  if (piano) els.volume.value = String(piano.volume);
+}
+function closePanel() { els.panel.classList.remove('open'); }
+
 
 // ---------------------------------------------------------------- loop
 
@@ -583,9 +757,10 @@ function loop() {
   const dt = Math.min(1 / 20, Math.max(0, t0 - lastT));
   lastT = t0;
   if (running) stepPhysics(t0, dt);
+  updateTransition(dt);
   const sound = t0 - frameAt < 0.15 ? frame : silentFrame;
   fluid.update(dt, sound);
-  render();
+  render(dt);
   requestAnimationFrame(loop);
 }
 
@@ -601,7 +776,7 @@ async function start() {
     } else {
       window.addEventListener('devicemotion', onMotion);
     }
-  } catch (e) { /* no motion: the liquid just doesn't slosh */ }
+  } catch (e) { /* no motion: the liquid floats straight up */ }
   await startAudio();
   keepAwake();
   els.start.classList.add('gone');
@@ -619,22 +794,19 @@ els.keyPill.addEventListener('click', () => {
   els.diag.classList.toggle('show', showDiag);
   updateDiag();
 });
-els.sound.addEventListener('click', () => {
-  if (!piano) return;
-  const s = piano.step(1);
-  fluid.colorWave(s.color);
-  updateSound();
-});
+els.pianoBtn.addEventListener('click', () => { updatePanel(); els.panel.classList.toggle('open'); });
+buildPanel();
 window.addEventListener('pointerdown', onDown, { passive: false });
 window.addEventListener('pointermove', onMove);
 window.addEventListener('pointerup', onUp);
 window.addEventListener('pointercancel', onUp);
 window.addEventListener('resize', layout);
-window.addEventListener('orientationchange', () => setTimeout(layout, 200));
+window.addEventListener('orientationchange', () => setTimeout(layout, 250));
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     if (running) { keepAwake(); reviveMic(); }
     if (ctx && ctx.state !== 'running') ctx.resume();
+    setTimeout(layout, 300);
   } else {
     for (const id of [...touches.keys()]) release(id);
   }
@@ -654,5 +826,6 @@ layout();
 requestAnimationFrame(loop);
 
 // for testing in a desktop browser
-window.docktave = { get tiles() { return tiles; }, queue, fluid, get frame() { return frame; }, feed(f) { frame = f; frameAt = now(); },
+window.docktave = { get tiles() { return tiles; }, queue, fluid, get frame() { return frame; }, get theme() { return theme; },
+  get trans() { return trans; }, feed(f) { frame = f; frameAt = now(); },
   beat(kind, strength = 0.8) { const t = now(); queue.push({ t, kind, strength }); lastBeatAt = t; } };

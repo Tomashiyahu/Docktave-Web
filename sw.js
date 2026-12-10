@@ -1,8 +1,8 @@
 // Docktave Web: works offline once opened. Bump VERSION with every release so phones pick up the new files.
-const VERSION = 'docktave-web-0.2';
+const VERSION = 'docktave-web-0.3';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'app.js', 'fluid.js', 'piano.js', 'icons.js', 'analyzer-worklet.js',
+  'app.js', 'themes.js', 'fluid.js', 'piano.js', 'icons.js', 'analyzer-worklet.js',
   'icon-192.png', 'icon-512.png', 'maskable-512.png', 'apple-touch-icon.png',
 ];
 self.addEventListener('install', (e) => {

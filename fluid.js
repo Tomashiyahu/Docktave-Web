@@ -1,7 +1,9 @@
-// Docktave Web: the liquid inside the glass. A port of Docktave 1.59's InkFluid (Jos Stam's stable fluids
-// carrying coloured ink) and FluidView (plumes, eddies, notes, the start's surge), drawn with WebGL2.
-// New on the phone: tilt and shake (DeviceMotion) slosh the ink, and a held icon keeps the liquid welling
-// up under it.
+// Docktave Web: the liquid. One fluid fills the whole screen (Docktave 1.59's InkFluid: Jos Stam's stable
+// fluids carrying coloured ink), and the Dock is where the music enters it: beats well up from the Dock's
+// rim as plumes that float up through the screen, eddies turn just above it, a held icon keeps a column of
+// colour rising, and flying icons drag the liquid along with them.
+// The ink is lighter than the liquid: it floats "up" in the real world, so tilting the phone sends it
+// toward whichever side is up. Jolts make it lag behind the glass.
 
 const rand = (lo, hi) => lo + Math.random() * (hi - lo);
 
@@ -13,13 +15,11 @@ export class InkFluid {
     this.u = z(); this.v = z(); this.u0 = z(); this.v0 = z();
     this.p = z(); this.div = z(); this.curl = z();
     this.r = z(); this.g = z(); this.b = z(); this.r0 = z(); this.g0 = z(); this.b0 = z();
-    this.fu = z(); this.fv = z();
     this.rgba = new Float32Array(n * 4);
     this.time = 0;
-    this.inkLife = 3.0;
-    this.buoyancy = 26;
-    this.tiltX = 0;      // sideways pull on the ink, cells/s² per unit of ink (from the phone's tilt)
-    this.tiltY = 0;
+    this.inkLife = 5.0;
+    this.buoyancy = 30;
+    this.upX = 0; this.upY = 1;          // which way the ink floats (screen coordinates, y up)
   }
 
   each(x, y, radius, body) {
@@ -39,7 +39,7 @@ export class InkFluid {
     const u = this.u, v = this.v;
     this.each(x, y, radius, (k, w, dx, dy) => {
       const d = Math.max(0.5, Math.hypot(dx, dy));
-      u[k] += speed * w * dx / d; v[k] += speed * w * dy / d * 0.6;
+      u[k] += speed * w * dx / d; v[k] += speed * w * dy / d;
     });
   }
   swirl(x, y, radius, speed) {
@@ -83,27 +83,27 @@ export class InkFluid {
   step(rawDt, energy) {
     const dt = Math.min(rawDt, 1 / 30);
     this.time += dt;
-    const { nx, ny, u, v, fu, fv, r, g, b, curl } = this;
+    const { nx, ny, u, v, r, g, b, curl } = this;
     const n = nx * ny;
-    // cells are about the Mac's size, so the swirls keep the Mac's scale per cell
-    const sx = 0.055, sy = 0.16;
-    const flowTime = this.time * (0.12 + 0.35 * energy);
-    const strength = 18 + 90 * energy;
-    const e = 0.35;
+    // 1. its own motion: the curl of a drifting noise field; and the ink floats "up"
+    const flowTime = this.time * (0.10 + 0.30 * energy);
+    const strength = 10 + 50 * energy;
+    const e = 0.35, sc = 0.085;
+    const bx = this.buoyancy * this.upX, by = this.buoyancy * this.upY;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const x = i * sx, y = j * sy;
+      const x = i * sc, y = j * sc;
       const dpdy = this.noise(x, y + e, flowTime) - this.noise(x, y - e, flowTime);
       const dpdx = this.noise(x + e, y, flowTime) - this.noise(x - e, y, flowTime);
       const k = j * nx + i;
       const inkHere = (r[k] + g[k] + b[k]) * 0.33;
-      u[k] += (dpdy * strength * 0.35 + this.tiltX * inkHere + fu[k]) * dt;
-      v[k] += (-dpdx * strength * 0.5 + (this.buoyancy + this.tiltY) * inkHere + fv[k]) * dt;
-      fu[k] = 0; fv[k] = 0;
+      u[k] += (dpdy * strength * 0.5 + bx * inkHere) * dt;
+      v[k] += (-dpdx * strength * 0.5 + by * inkHere) * dt;
     }
+    // 2. vorticity confinement: small eddies live on
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       curl[j * nx + i] = 0.5 * ((v[this.idx(i + 1, j)] - v[this.idx(i - 1, j)]) - (u[this.idx(i, j + 1)] - u[this.idx(i, j - 1)]));
     }
-    const eps = 1.5;
+    const eps = 1.6;
     for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
       const k = j * nx + i;
       const gx = 0.5 * (Math.abs(curl[k + 1]) - Math.abs(curl[k - 1]));
@@ -112,6 +112,7 @@ export class InkFluid {
       u[k] += eps * (gy / len) * curl[k] * dt;
       v[k] -= eps * (gx / len) * curl[k] * dt;
     }
+    // 3. move the velocity with itself, make it incompressible
     this.u0.set(u); this.v0.set(v);
     const u0 = this.u0, v0 = this.v0;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -120,10 +121,12 @@ export class InkFluid {
       u[k] = this.sample(u0, x, y); v[k] = this.sample(v0, x, y);
     }
     this.project();
-    const fX = Math.exp(-dt * 1.8), fY = Math.exp(-dt * 0.9);
-    for (let k = 0; k < n; k++) { u[k] *= fX; v[k] *= fY; }
+    // 4. friction, and the screen's edges are walls
+    const f = Math.exp(-dt * 1.1);
+    for (let k = 0; k < n; k++) { u[k] *= f; v[k] *= f; }
     for (let j = 0; j < ny; j++) { u[j * nx] = 0; u[j * nx + nx - 1] = 0; }
     for (let i = 0; i < nx; i++) { v[i] = 0; v[(ny - 1) * nx + i] = 0; }
+    // 5. carry the ink, and let it fade
     this.r0.set(r); this.g0.set(g); this.b0.set(b);
     const fade = Math.exp(-dt / this.inkLife);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -147,7 +150,7 @@ export class InkFluid {
       div[k] = 0.5 * ((u[this.idx(i + 1, j)] - u[this.idx(i - 1, j)]) + (v[this.idx(i, j + 1)] - v[this.idx(i, j - 1)]));
       p[k] = 0;
     }
-    for (let it = 0; it < 20; it++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    for (let it = 0; it < 16; it++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       p[j * nx + i] = (p[this.idx(i - 1, j)] + p[this.idx(i + 1, j)] + p[this.idx(i, j - 1)] + p[this.idx(i, j + 1)] - div[j * nx + i]) * 0.25;
     }
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -159,7 +162,7 @@ export class InkFluid {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The shader: Docktave 1.59's fluid_fragment, without the looper's light.
+// The look: Docktave 1.59's fluid shader, for the whole screen, laid over each theme's scene.
 
 const VERT = `#version 300 es
 in vec2 p;
@@ -172,44 +175,33 @@ in vec2 uv;
 out vec4 outColor;
 uniform sampler2D ink;
 uniform vec2 inkSize;
-uniform vec4 size;   // w, h (px), outset (px), radius (px)
-uniform vec4 time;   // clock, presence, level, scale
+uniform vec4 time;   // clock, presence, level, opacity
 uniform vec4 sweep;  // start band progress (<0 none), kick pulse
+uniform vec3 tint;   // the theme's resting light
 uniform vec4 wave0; uniform vec4 wave1; uniform vec4 wave2;
-float sdRound(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 vec4 F(vec2 g) { vec2 c = clamp(g, 0.0, 1.0) * (inkSize - 1.0) + 0.5; return texture(ink, c / inkSize); }
 float luma(vec3 c) { return max(c.r, max(c.g, c.b)); }
 vec3 tone(vec3 k) { return 1.0 - exp(-k * 1.7); }
 void main() {
-  float s = time.w;
-  vec2 px = uv * size.xy;
-  vec2 c = size.xy * 0.5;
-  vec2 hb = max(c - vec2(size.z), vec2(1.0));
-  float d = sdRound(px - c, hb, min(size.w, hb.y));
-  float inside = 1.0 - smoothstep(-1.0 * s, 0.5 * s, d);
-  if (inside <= 0.0) { outColor = vec4(0.0); return; }
-  vec2 g = (px - (c - hb)) / (2.0 * hb);
-  float t = time.x;
+  vec2 g = uv;
   vec4 q = F(g);
   vec3 col = tone(q.rgb);
   float ex = 1.0 / (inkSize.x - 1.0), ey = 1.0 / (inkSize.y - 1.0);
-  vec3 glow = (tone(F(g + vec2(4.0 * ex, 0.0)).rgb) + tone(F(g - vec2(4.0 * ex, 0.0)).rgb)
+  vec3 glow = (tone(F(g + vec2(2.0 * ex, 0.0)).rgb) + tone(F(g - vec2(2.0 * ex, 0.0)).rgb)
              + tone(F(g + vec2(0.0, 2.0 * ey)).rgb) + tone(F(g - vec2(0.0, 2.0 * ey)).rgb)) * 0.25;
   float gx = luma(tone(F(g + vec2(ex, 0.0)).rgb)) - luma(tone(F(g - vec2(ex, 0.0)).rgb));
   float gy = luma(tone(F(g + vec2(0.0, ey)).rgb)) - luma(tone(F(g - vec2(0.0, ey)).rgb));
-  vec3 n = normalize(vec3(-gx * 4.0, -gy * 1.6, 1.0));
+  vec3 n = normalize(vec3(-gx * 3.0, -gy * 3.0, 1.0));
   vec3 L = normalize(vec3(-0.35, 0.65, 0.68));
-  float glint = pow(max(0.0, dot(reflect(-L, n), vec3(0.0, 0.0, 1.0))), 26.0) * (0.35 + luma(col));
-  float streak = clamp((q.a - 6.0) * 0.015, 0.0, 0.25) * luma(col);
-  vec3 rgb = col * 0.85 + glow * 0.22 + vec3(1.0) * (glint * 0.32 + streak);
-  rgb += vec3(0.55, 0.62, 1.0) * (0.025 + 0.04 * time.z);
+  float glint = pow(max(0.0, dot(reflect(-L, n), vec3(0.0, 0.0, 1.0))), 22.0) * (0.35 + luma(col));
+  float streak = clamp((q.a - 6.0) * 0.012, 0.0, 0.2) * luma(col);
+  vec3 rgb = col * 0.85 + glow * 0.25 + vec3(1.0) * (glint * 0.30 + streak);
+  rgb += tint * (0.5 + time.z);
   rgb *= 1.0 + 0.12 * sweep.y;
-  rgb += vec3(1.0) * exp(-(1.0 - g.y) / 0.08) * 0.10 * (0.3 + luma(col));
-  rgb *= 1.0 - 0.18 * exp(-g.y / 0.15);
   if (sweep.x >= 0.0) {
     float front = mix(-0.3, 1.3, sweep.x);
-    float k = (g.y - front) / 0.18;
-    rgb += vec3(0.95, 0.9, 1.0) * exp(-k * k) * sin(3.14159 * clamp(sweep.x, 0.0, 1.0)) * 0.8;
+    float k = (g.y - front) / 0.12;
+    rgb += vec3(0.95, 0.9, 1.0) * exp(-k * k) * sin(3.14159 * clamp(sweep.x, 0.0, 1.0)) * 0.7;
   }
   vec4 waves[3]; waves[0] = wave0; waves[1] = wave1; waves[2] = wave2;
   for (int i = 0; i < 3; i++) {
@@ -217,19 +209,16 @@ void main() {
     if (w.x < 0.0) continue;
     float rise = 1.0 - pow(1.0 - clamp(w.x / 0.55, 0.0, 1.0), 2.0);
     float front = mix(-0.25, 1.45, rise);
-    float washed = smoothstep(front, front - 0.38, g.y);
+    float washed = smoothstep(front, front - 0.3, g.y);
     float fade = 1.0 - smoothstep(0.5, 1.0, w.x);
-    vec3 tinted = w.yzw * (0.4 + 0.75 * luma(rgb));
-    rgb = mix(rgb, tinted, clamp(washed * fade * 0.82, 0.0, 1.0));
-    float k = (g.y - front + 0.06) / 0.16;
+    rgb = mix(rgb, w.yzw * (0.4 + 0.75 * luma(rgb)), clamp(washed * fade * 0.6, 0.0, 1.0));
+    float k = (g.y - front + 0.04) / 0.10;
     rgb += w.yzw * exp(-k * k) * (1.0 - smoothstep(0.3, 0.7, w.x)) * 0.35;
   }
-  float alpha = clamp(luma(rgb), 0.0, 0.8);
+  float alpha = clamp(luma(rgb), 0.0, 0.85);
   rgb = min(rgb, vec3(alpha));
-  outColor = vec4(rgb, alpha) * inside * time.y;
+  outColor = vec4(rgb, alpha) * time.w * time.y;
 }`;
-
-const PALETTE = [[0.33, 0.56, 1.00], [0.64, 0.46, 1.00], [1.00, 0.48, 0.72], [1.00, 0.68, 0.42], [0.40, 0.84, 1.00]];
 
 export class FluidView {
   constructor(canvas) {
@@ -239,36 +228,47 @@ export class FluidView {
     this.brightness = 0;
     this.budget = [0, 0, 0];
     this.lastPlumeX = 0.5;
-    this.emitters = [0.2, 0.5, 0.8];
     this.specSlow = new Float32Array(24);
     this.sweepStart = -1;
     this.surgeUntil = -1;
     this.waves = [];
     this.presence = 0;
-    this.eddies = [
-      { home: 0.14, angle: 0.0, spin: 1, reach: 0.045, group: 0, size: 4.2, pulse: 0 },
-      { home: 0.38, angle: 2.1, spin: -1, reach: 0.040, group: 1, size: 3.2, pulse: 0 },
-      { home: 0.55, angle: 4.0, spin: 1, reach: 0.050, group: 0, size: 4.0, pulse: 0 },
-      { home: 0.74, angle: 1.0, spin: -1, reach: 0.040, group: 1, size: 3.0, pulse: 0 },
-      { home: 0.90, angle: 3.3, spin: 1, reach: 0.035, group: 2, size: 2.4, pulse: 0 },
-    ];
+    this.paletteA = [[1, 1, 1]]; this.paletteB = null; this.mix = 0;
+    this.opacity = 0.85; this.tint = [0.02, 0.02, 0.04];
+    this.up = [0, 1];
+    this.eddies = [];
     this.fluid = null;
     this.initGL();
   }
 
-  /// The grid follows the glass's proportions: 14 rows, cells about as wide as the Mac's.
-  resize(cssW, cssH, radius) {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.cssW = cssW; this.cssH = cssH; this.radius = radius; this.dpr = dpr;
-    this.canvas.width = Math.max(1, Math.round(cssW * dpr));
-    this.canvas.height = Math.max(1, Math.round(cssH * dpr));
-    const ny = 14;
-    const nx = Math.max(40, Math.min(160, Math.round(ny * (cssW / cssH) * 1.2)));
-    if (!this.fluid || this.fluid.nx !== nx) {
+  /// The screen in CSS pixels, and the Dock's place on it (from the top).
+  resize(W, H, dock) {
+    this.W = W; this.H = H; this.dock = dock;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.canvas.width = Math.max(1, Math.round(W * dpr));
+    this.canvas.height = Math.max(1, Math.round(H * dpr));
+    let cellPx = 11;
+    while ((W / cellPx) * (H / cellPx) > 4200) cellPx += 1;
+    this.cellPx = cellPx;
+    const nx = Math.max(16, Math.round(W / cellPx)), ny = Math.max(16, Math.round(H / cellPx));
+    if (!this.fluid || this.fluid.nx !== nx || this.fluid.ny !== ny) {
       this.fluid = new InkFluid(nx, ny);
       if (this.gl) this.allocTexture();
     }
+    // eddies turning just above the Dock, each carrying one part of the music
+    const n = 5;
+    this.eddies = Array.from({ length: n }, (_, i) => ({
+      home: (i + 0.5) / n, angle: i * 2.1, spin: i % 2 ? -1 : 1, reach: 0.05,
+      group: [0, 1, 0, 1, 2][i], size: [3.2, 2.6, 3.0, 2.4, 2.0][i], pulse: 0,
+    }));
   }
+
+  // screen (CSS px, from the top) -> fluid (0…1, y up)
+  fx(px) { return px / this.W; }
+  fy(py) { return 1 - py / this.H; }
+  /// along the Dock's rim: t = 0…1 from its left end to its right
+  rimX(t) { return this.fx(this.dock.left + t * this.dock.width); }
+  rimY(lift = 0) { return this.fy(this.dock.top) + lift; }
 
   initGL() {
     const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false });
@@ -292,7 +292,7 @@ export class FluidView {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = {};
-    for (const name of ['ink', 'inkSize', 'size', 'time', 'sweep', 'wave0', 'wave1', 'wave2']) this.u[name] = gl.getUniformLocation(prog, name);
+    for (const name of ['ink', 'inkSize', 'time', 'sweep', 'tint', 'wave0', 'wave1', 'wave2']) this.u[name] = gl.getUniformLocation(prog, name);
     this.tex = gl.createTexture();
   }
 
@@ -306,11 +306,25 @@ export class FluidView {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, this.fluid.nx, this.fluid.ny, 0, gl.RGBA, gl.FLOAT, null);
   }
 
+  /// The theme's look: its ink colours (b mixed in by `mix` while a new theme slides in), opacity and light.
+  setLook(a, b, mix) {
+    this.paletteA = a.palette; this.paletteB = b ? b.palette : null; this.mix = b ? mix : 0;
+    const m = this.mix;
+    this.opacity = a.liquidOpacity + (b ? (b.liquidOpacity - a.liquidOpacity) * m : 0);
+    this.tint = a.liquidTint.map((v, i) => v + (b ? (b.liquidTint[i] - v) * m : 0));
+  }
+
   color(x) {
-    const n = PALETTE.length;
-    let h = ((x * 0.8 + this.hue + 0.25 * this.brightness) % 1 + 1) % 1 * n;
-    const i = Math.floor(h) % n, j = (i + 1) % n, t = h - Math.floor(h);
-    return [0, 1, 2].map((c) => PALETTE[i][c] * (1 - t) + PALETTE[j][c] * t);
+    const pick = (pal) => {
+      const n = pal.length;
+      const h = ((x * 0.8 + this.hue + 0.25 * this.brightness) % 1 + 1) % 1 * n;
+      const i = Math.floor(h) % n, j = (i + 1) % n, t = h - Math.floor(h);
+      return [0, 1, 2].map((c) => pal[i][c] * (1 - t) + pal[j][c] * t);
+    };
+    const a = pick(this.paletteA);
+    if (!this.paletteB || this.mix <= 0) return a;
+    const b = pick(this.paletteB);
+    return a.map((v, i) => v + (b[i] - v) * this.mix);
   }
 
   // ---- what the music and the hands do to it ----
@@ -319,7 +333,7 @@ export class FluidView {
     this.state.flash[kind] = Math.max(this.state.flash[kind], s);
     if (!this.fluid) return;
     if (kind === 0) { this.plume(0, 0.6 + 0.4 * s); this.swell(0, s); }
-    else if (kind === 1) this.fluid.burst(rand(0.2, 0.8), 0.2, 9, 10 * s);
+    else if (kind === 1) this.fluid.burst(this.rimX(rand(0.15, 0.85)), this.rimY(0.02), 4, 10 * s);
     else if (kind === 2) this.swell(1, s);
     else { this.swell(2, 0.5 * s); if (s > 0.5) this.plume(2, 0.5 * s); }
   }
@@ -328,30 +342,48 @@ export class FluidView {
     if (!ids.length) return;
     const e = this.eddies[ids[Math.floor(Math.random() * ids.length)]];
     e.pulse = Math.min(1, e.pulse + strength);
-    this.fluid.burst(e.home, 0.5, e.size * 1.4, 18 * strength);
+    this.fluid.burst(this.rimX(e.home), this.rimY(0.04), e.size * 1.4, 16 * strength);
   }
+  /// colour welling up from the Dock's rim, floating up through the screen
   plume(group, strength) {
-    let x = rand(0.05, 0.95);
-    if (Math.abs(x - this.lastPlumeX) < 0.12) x = ((x + 0.5) % 0.9) + 0.05;
-    this.lastPlumeX = x;
-    const radius = [3.4, 2.6, 1.9][group], lift = [1.0, 1.2, 1.4][group], rich = [1.0, 0.8, 0.6][group];
-    this.fluid.push(x, 0.04, radius, rand(-3, 3), (14 + 30 * strength) * lift);
-    this.fluid.ink(x, 0.08, radius * 0.9, this.color(x + 0.12 * group), (0.16 + 0.34 * strength) * rich);
+    let t = rand(0.05, 0.95);
+    if (Math.abs(t - this.lastPlumeX) < 0.15) t = ((t + 0.5) % 0.9) + 0.05;
+    this.lastPlumeX = t;
+    const x = this.rimX(t), y = this.rimY(0.005);
+    const radius = [2.6, 2.0, 1.6][group], lift = [1.0, 1.2, 1.4][group], rich = [1.0, 0.8, 0.6][group];
+    const [ux, uy] = this.up;
+    const sp = (18 + 34 * strength) * lift;
+    this.fluid.push(x, y, radius, rand(-3, 3) + ux * sp, uy * sp);
+    this.fluid.ink(x, y, radius * 0.9, this.color(t + 0.12 * group), (0.20 + 0.36 * strength) * rich);
   }
-  /// A note played on an icon: a bright plume at x (0…1 across the glass).
-  note(x, s) {
+  /// a note played on an icon (px: its centre)
+  note(px, s) {
     if (!this.fluid) return;
-    const fx = Math.min(0.98, Math.max(0.02, x));
-    this.fluid.push(fx, 0.03, 2.8, rand(-4, 4), 36 + 40 * s);
-    this.fluid.swirl(fx, 0.35, 2.4, (Math.random() < 0.5 ? -1 : 1) * 18 * s);
-    this.fluid.ink(fx, 0.08, 2.6, this.color(fx + 0.3), 0.32 + 0.4 * s);
+    const x = this.fx(px), y = this.rimY(0.01);
+    const [ux, uy] = this.up;
+    this.fluid.push(x, y, 2.4, rand(-4, 4) + ux * (40 + 40 * s), uy * (40 + 40 * s));
+    this.fluid.swirl(x, y + 0.05, 2.2, (Math.random() < 0.5 ? -1 : 1) * 16 * s);
+    this.fluid.ink(x, y, 2.2, this.color(x + 0.3), 0.36 + 0.4 * s);
   }
-  /// A held icon: the liquid keeps welling up under it (call every frame).
-  sustain(x, s, dt) {
+  /// a held icon: a column of colour keeps rising from under it (every frame)
+  sustain(px, s, dt) {
     if (!this.fluid) return;
-    const fx = Math.min(0.97, Math.max(0.03, x));
-    this.fluid.push(fx + rand(-0.02, 0.02), 0.04, 2.2, rand(-3, 3), 20 + 34 * s);
-    this.fluid.ink(fx, 0.06, 2.0, this.color(fx + 0.3), dt * (0.9 + 1.6 * s));
+    const x = this.fx(px), y = this.rimY(0.005);
+    const [ux, uy] = this.up;
+    this.fluid.push(x + rand(-0.01, 0.01), y, 1.8, rand(-2, 2) + ux * (22 + 30 * s), uy * (22 + 30 * s));
+    this.fluid.ink(x, y, 1.7, this.color(x + 0.3), dt * (1.0 + 1.8 * s));
+  }
+  /// a flying icon drags the liquid along (px/s, screen coordinates, y down)
+  wake(px, py, vxPx, vyPx) {
+    if (!this.fluid) return;
+    const k = 0.05 / this.cellPx;
+    this.fluid.push(this.fx(px), this.fy(py), 1.8, vxPx * k, -vyPx * k);
+  }
+  /// the glass pane of a theme change sweeps through the liquid
+  stir(px, speedPx) {
+    if (!this.fluid) return;
+    const x = this.fx(px), vx = speedPx / this.cellPx * 0.35;
+    for (let i = 0; i < 6; i++) this.fluid.push(x, (i + rand(0.2, 0.8)) / 6, 2.2, vx, rand(-4, 4));
   }
   colorWave(rgb) {
     this.waves.push({ start: this.state.clock, color: rgb });
@@ -359,19 +391,23 @@ export class FluidView {
   }
   sweepUp() {
     this.sweepStart = this.state.clock;
-    this.surgeUntil = this.state.clock + 0.45;
+    this.surgeUntil = this.state.clock + 0.5;
   }
-  /// The phone's tilt and jolts, in m/s² along the glass (x: to the right, y: up the screen).
-  motion(tiltX, tiltY, jerkX, jerkY) {
+  /// up: which way is up in the real world, on the screen (a unit-ish vector, y up; from the accelerometer).
+  /// jerk: the phone's own acceleration (m/s², screen axes): the liquid lags behind it.
+  motion(upX, upY, jerkX, jerkY) {
     if (!this.fluid) return;
-    this.fluid.tiltX = tiltX * 5;
-    this.fluid.tiltY = tiltY * 2.2;
+    const m = Math.hypot(upX, upY);
+    // lying flat (on a charger): the screen has no "up"; the ink still drifts gently up the screen
+    const flat = Math.min(1, m / 4);
+    const tx = flat * (m > 0.01 ? upX / m : 0), ty = flat * (m > 0.01 ? upY / m : 1) + (1 - flat) * 0.6;
+    this.up[0] += (tx - this.up[0]) * 0.15;
+    this.up[1] += (ty - this.up[1]) * 0.15;
+    this.fluid.upX = this.up[0]; this.fluid.upY = this.up[1];
     const j = Math.hypot(jerkX, jerkY);
     if (j > 1.2) {
-      // a jolt: the liquid lags behind the glass, so it is pushed the other way
-      for (let i = 0; i < 6; i++) {
-        const x = (i + rand(0.1, 0.9)) / 6;
-        this.fluid.push(x, rand(0.2, 0.8), 3.2, -jerkX * 9, -jerkY * 6);
+      for (let i = 0; i < 10; i++) {
+        this.fluid.push(rand(0.05, 0.95), rand(0.05, 0.95), 4, -jerkX * 6, -jerkY * 6);
       }
     }
   }
@@ -388,20 +424,21 @@ export class FluidView {
     }
     this.hue = (this.hue + dt * (0.01 + 0.03 * st.level)) % 1;
     const fluid = this.fluid;
-    if (!fluid) return;
+    if (!fluid || !this.dock) return;
+    const [ux, uy] = this.up;
 
     for (const w of this.waves) if (st.clock - w.start < 0.5) {
       for (let i = 0; i < 6; i++) {
-        const x = (i + rand(0.1, 0.9)) / 6;
-        fluid.push(x, 0, 2.4, rand(-8, 8), 85);
-        fluid.ink(x, 0.05, 2.2, w.color, 0.4);
+        const x = this.rimX((i + rand(0.1, 0.9)) / 6);
+        fluid.push(x, this.rimY(), 2.2, rand(-8, 8), 70);
+        fluid.ink(x, this.rimY(), 2.0, w.color, 0.35);
       }
     }
     if (st.clock < this.surgeUntil) {
-      for (let i = 0; i < 10; i++) {
-        const x = (i + rand(0.1, 0.9)) / 10;
-        fluid.push(x, 0, 2.4, rand(-10, 10), 120);
-        fluid.ink(x, 0.05, 2.2, this.color(x), 0.5);
+      for (let i = 0; i < 12; i++) {
+        const x = (i + rand(0.1, 0.9)) / 12;
+        fluid.push(x, 0.02, 2.4, rand(-10, 10), 110);
+        fluid.ink(x, 0.04, 2.2, this.color(x), 0.45);
       }
     }
     const spec = audio.spec;
@@ -423,29 +460,29 @@ export class FluidView {
     const low = Math.max(st.env[0], st.env[1]);
     const energy = Math.min(1, st.level * 1.2 + low * 0.4);
 
-    // eddies: each turns around its own spot, carrying one part of the music
+    // eddies hovering over the Dock
     this.eddies.forEach((e, i) => {
       const value = groups[e.group], rise = rises[e.group];
       e.angle += dt * e.spin * (0.5 + 2.2 * energy + 3 * rise);
-      e.home = Math.min(0.93, Math.max(0.07, e.home + dt * 0.006 * Math.sin(e.angle * 0.13 + i)));
       e.pulse = Math.max(0, e.pulse - dt * 2.5);
-      const x = e.home + e.reach * Math.cos(e.angle);
-      const y = 0.5 + 0.28 * Math.sin(e.angle * 1.3);
-      const tx = -Math.sin(e.angle) * e.spin, ty = Math.cos(e.angle * 1.3) * 1.3 * e.spin;
-      const stir = 10 + 40 * value + 30 * e.pulse;
-      fluid.push(x, y, e.size * (1 + 0.4 * e.pulse), tx * stir * 0.5, ty * stir);
-      fluid.ink(x, y, e.size * 0.8, this.color(x + 0.12 * e.group), dt * (0.12 + 0.85 * value) + 0.10 * rise);
+      const x = this.rimX(e.home + e.reach * Math.cos(e.angle));
+      const y = this.rimY(0.04 + 0.025 * Math.sin(e.angle * 1.3));
+      const tx = -Math.sin(e.angle) * e.spin, ty = Math.cos(e.angle * 1.3) * e.spin;
+      const stir = 8 + 30 * value + 24 * e.pulse;
+      fluid.push(x, y, e.size * (1 + 0.4 * e.pulse), tx * stir * 0.6 + ux * 6, ty * stir * 0.6 + uy * 6);
+      fluid.ink(x, y, e.size * 0.8, this.color(e.home + 0.12 * e.group), dt * (0.10 + 0.7 * value) + 0.08 * rise);
     });
     for (let gi = 0; gi < 3; gi++) {
-      this.budget[gi] += dt * (0.15 + 1.6 * groups[gi] + 9 * rises[gi]) * [0.5, 0.4, 0.3][gi];
+      this.budget[gi] += dt * (0.12 + 1.6 * groups[gi] + 9 * rises[gi]) * [0.5, 0.4, 0.3][gi];
       if (this.budget[gi] >= 1) { this.budget[gi] -= 1; this.plume(gi, Math.min(1, groups[gi] + 2 * rises[gi])); }
     }
-    for (let e = 0; e < this.emitters.length; e++) {
-      this.emitters[e] = Math.min(0.95, Math.max(0.05, this.emitters[e] + rand(-0.002, 0.002)));
-      fluid.ink(this.emitters[e], rand(0.1, 0.3), 2.4, this.color(this.emitters[e]), dt * (0.12 + 0.5 * energy));
+    // a quiet glow always rises from the Dock
+    if (Math.random() < dt * 1.5) {
+      const t = Math.random();
+      fluid.ink(this.rimX(t), this.rimY(0.01), 1.8, this.color(t), 0.10 + 0.2 * energy);
     }
     fluid.step(dt, energy);
-    this.presence = Math.min(1, this.presence + dt / 0.4);
+    this.presence = Math.min(1, this.presence + dt / 0.6);
     this.draw();
   }
 
@@ -462,11 +499,11 @@ export class FluidView {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, f.nx, f.ny, gl.RGBA, gl.FLOAT, f.rgba);
     gl.uniform1i(this.u.ink, 0);
     gl.uniform2f(this.u.inkSize, f.nx, f.ny);
-    gl.uniform4f(this.u.size, this.canvas.width, this.canvas.height, 0, this.radius * this.dpr);
-    gl.uniform4f(this.u.time, st.clock, this.presence, st.level, this.dpr);
+    gl.uniform4f(this.u.time, st.clock, this.presence, st.level, this.opacity);
+    gl.uniform3f(this.u.tint, this.tint[0], this.tint[1], this.tint[2]);
     let progress = -1;
     if (this.sweepStart >= 0) {
-      progress = (st.clock - this.sweepStart) / 0.8;
+      progress = (st.clock - this.sweepStart) / 1.0;
       if (progress > 1) { this.sweepStart = -1; progress = -1; }
     }
     gl.uniform4f(this.u.sweep, progress, st.flash[0], 0, 0);
