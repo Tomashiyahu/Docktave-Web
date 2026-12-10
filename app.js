@@ -5,7 +5,7 @@ import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
 
-export const VERSION = '0.4';
+export const VERSION = '0.4.1';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -173,11 +173,11 @@ async function restoreViewport(veiled = true) {
 
 function layout() {
   noteHeight();
-  // the smallest of iOS's own measures: if one of them knows the visible area is shorter, the Dock
-  // stays whole above the bottom edge
+  // The window's own measures (innerHeight, visualViewport). Not the document's height: in an iOS Home Screen
+  // app that one stays a status bar short (793 on an 852 pt screen) while the window has the whole screen.
   const vv = window.visualViewport ? window.visualViewport.height : Infinity;
   const W = window.innerWidth;
-  const H = Math.min(window.innerHeight, vv > 100 ? vv : Infinity, document.documentElement.clientHeight || Infinity);
+  const H = Math.min(window.innerHeight, vv > 100 ? vv : Infinity);
   // The scene, the liquid and the glass pane are painted down to the real bottom of the screen. iOS may give
   // a Home Screen app a viewport one status bar shorter than the screen, yet still show the page below it:
   // the page is made that tall. The Dock and its icons stay within the measured viewport.
