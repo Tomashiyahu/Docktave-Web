@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Docktave</title>
+<meta name="description" content="A glass Dock that dances to the music around you, and plays like a piano.">
+<meta name="theme-color" content="#0b0a18">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Docktave">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="safeProbe"></div>
+
+<div id="wallpaper">
+  <div class="blob b1"></div>
+  <div class="blob b2"></div>
+  <div class="blob b3"></div>
+  <div class="blob b4"></div>
+  <div id="pulse"></div>
+</div>
+
+<div id="hud">
+  <div class="pill"><span id="micDot" class="dot"></span><span id="keyLabel">Docktave</span></div>
+  <button id="sound" class="pill" aria-label="Change the piano sound"><span id="soundName">Piano</span></button>
+</div>
+
+<div id="stage">
+  <div id="glass"><canvas id="liquid"></canvas></div>
+  <div id="shadows"></div>
+  <div id="icons"></div>
+</div>
+
+<div id="start">
+  <div class="card">
+    <h1>Docktave</h1>
+    <p>Play music near the phone and the Dock dances to it.<br>Touch an icon to play a note in the song’s key.</p>
+    <button id="startButton">Start</button>
+    <p class="small">The microphone is used only to listen to the beat, on this phone. Nothing is recorded or sent.</p>
+    <p id="hint" class="small"></p>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
