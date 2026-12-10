@@ -5,7 +5,7 @@ import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
 
-export const VERSION = '0.3';
+export const VERSION = '0.3.1';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -140,21 +140,40 @@ let builtFor = '';
 
 // ---------------------------------------------------------------- layout
 
-/// The whole screen's height. A Home Screen web app on iPhone can report a viewport a little shorter than
-/// the screen (the strip under the Home indicator): everything is laid out on the real screen instead.
-function screenHeight() {
-  const ih = window.innerHeight;
-  const standaloneNow = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  if (standaloneNow && /iPhone|iPad|iPod/.test(navigator.userAgent) && screen.width && screen.height) {
-    const landscape = window.innerWidth > ih;
-    const full = landscape ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
-    if (full > ih && full - ih < 140) return full;
-  }
-  return ih;
+// ---- iOS Home Screen apps: the viewport that shrinks ----
+// After a system sheet (the microphone and motion prompts, the keyboard), an iOS Home Screen web app can be
+// left with a viewport ~59 px shorter than the screen, and a dead band at the bottom until it is quit.
+// WebKit measures again when a full-height element is hidden and shown, so that is done, under a soft veil.
+const iosStandalone = /iPhone|iPad|iPod/.test(navigator.userAgent) &&
+  (window.matchMedia('(display-mode: standalone)').matches || navigator.standalone);
+const maxVH = {};
+function orientationKey() { return window.innerWidth > window.innerHeight ? 'land' : 'port'; }
+function noteHeight() {
+  const k = orientationKey();
+  maxVH[k] = Math.max(maxVH[k] || 0, window.innerHeight);
+}
+function viewportShrunk() {
+  noteHeight();
+  return iosStandalone && (maxVH[orientationKey()] || 0) - window.innerHeight > 4;
+}
+let fixing = false;
+async function restoreViewport(veiled = true) {
+  if (fixing || !viewportShrunk()) return;
+  fixing = true;
+  const veil = document.getElementById('veil');
+  if (veiled) { veil.classList.add('on'); await new Promise((r) => setTimeout(r, 200)); }
+  document.body.style.display = 'none';
+  void document.body.offsetHeight;          // a synchronous re-layout: WebKit measures the viewport again
+  document.body.style.display = '';
+  await new Promise((r) => setTimeout(r, 120));
+  layout();
+  if (veiled) veil.classList.remove('on');
+  fixing = false;
 }
 
 function layout() {
-  const W = window.innerWidth, H = screenHeight();
+  noteHeight();
+  const W = window.innerWidth, H = window.innerHeight;
   document.documentElement.style.setProperty('--fullH', `${H}px`);
   const cs = getComputedStyle(els.safe);
   const safeB = parseFloat(cs.paddingBottom) || 0, safeT = parseFloat(cs.paddingTop) || 0;
@@ -779,7 +798,11 @@ async function start() {
   } catch (e) { /* no motion: the liquid floats straight up */ }
   await startAudio();
   keepAwake();
+  // the permission prompts may have shrunk the viewport: measure again while the start card still covers
+  await new Promise((r) => setTimeout(r, 160));
+  await restoreViewport(false);
   els.start.classList.add('gone');
+  setTimeout(() => restoreViewport(), 900);
   running = true;
   showTip(false);
   // the start: a wave rises through the liquid and ejects the icons into the dance
@@ -800,13 +823,18 @@ window.addEventListener('pointerdown', onDown, { passive: false });
 window.addEventListener('pointermove', onMove);
 window.addEventListener('pointerup', onUp);
 window.addEventListener('pointercancel', onUp);
-window.addEventListener('resize', layout);
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  layout();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => restoreViewport(), 250);
+});
 window.addEventListener('orientationchange', () => setTimeout(layout, 250));
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     if (running) { keepAwake(); reviveMic(); }
     if (ctx && ctx.state !== 'running') ctx.resume();
-    setTimeout(layout, 300);
+    setTimeout(() => { layout(); restoreViewport(); }, 350);
   } else {
     for (const id of [...touches.keys()]) release(id);
   }
