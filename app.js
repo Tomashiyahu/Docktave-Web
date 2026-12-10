@@ -5,7 +5,7 @@ import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
 
-export const VERSION = '0.3.4';
+export const VERSION = '0.4';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -178,7 +178,16 @@ function layout() {
   const vv = window.visualViewport ? window.visualViewport.height : Infinity;
   const W = window.innerWidth;
   const H = Math.min(window.innerHeight, vv > 100 ? vv : Infinity, document.documentElement.clientHeight || Infinity);
-  document.documentElement.style.setProperty('--fullH', `${H}px`);
+  // The scene, the liquid and the glass pane are painted down to the real bottom of the screen. iOS may give
+  // a Home Screen app a viewport one status bar shorter than the screen, yet still show the page below it:
+  // the page is made that tall. The Dock and its icons stay within the measured viewport.
+  let paintH = H;
+  if (iosStandalone && screen.width && screen.height) {
+    const full = W > H ? Math.min(screen.width, screen.height) : Math.max(screen.width, screen.height);
+    if (full > H && full - H < 140) paintH = full;
+  }
+  document.documentElement.style.setProperty('--fullH', `${paintH}px`);
+  document.body.style.height = `${paintH}px`;
   const cs = getComputedStyle(els.safe);
   const safeB = parseFloat(cs.paddingBottom) || 0, safeT = parseFloat(cs.paddingTop) || 0;
   const landscape = W > H;
@@ -196,18 +205,18 @@ function layout() {
   const ceiling = Math.max(120, H - restBottom - icon - Physics.topMargin - hudBottom);
   S = Math.min(1.15, Math.max(0.4, ceiling / MAC_CEILING));
   geo = { W, H, count, cell, pad, icon, glassW, glassH, glassLeft, glassBottom, restBottom, ceiling,
-          glassTop: H - glassBottom - glassH, restTop: H - restBottom - icon, radius: glassH * 0.36 };
+          glassTop: H - glassBottom - glassH, restTop: H - restBottom - icon, radius: glassH * 0.36, paintH };
 
   const g = els.glass.style;
   g.left = `${glassLeft}px`; g.top = `${geo.glassTop}px`;
   g.width = `${glassW}px`; g.height = `${glassH}px`;
-  fluid.resize(W, H, { left: glassLeft, top: geo.glassTop, width: glassW });
+  fluid.resize(W, paintH, { left: glassLeft, top: geo.glassTop, width: glassW });
 
-  const sig = `${W}x${H}x${count}`;
+  const sig = `${W}x${H}x${paintH}x${count}`;
   if (sig !== builtFor) {
     builtFor = sig;
     THEMES.forEach((th, i) => {
-      artLayers[i].innerHTML = th.art(W, H);
+      artLayers[i].innerHTML = th.art(W, paintH);
       skinLayers[i].innerHTML = th.skin(glassW, glassH, geo.radius);
     });
   }
@@ -745,7 +754,7 @@ function updateDiag() {
     `mic ${ok && f.inputDb !== undefined ? f.inputDb.toFixed(0) : '–'} dB · room ${ok && f.floorDb !== undefined ? f.floorDb.toFixed(0) : '–'} dB · ${ok && f.silent ? 'quiet' : 'music'}`,
     `level ${(+(f.level || 0)).toFixed(2)} · magnet ${(+(f.magnet || 0)).toFixed(2)} · beats ${beatCount.join('/')}`,
     `track ${track ? track.readyState + (track.muted ? ' muted' : '') : 'none'} · audio ${ctx ? ctx.state : '–'} · session ${sess}`,
-    `screen ${screen.width}x${screen.height} · inner ${window.innerWidth}x${window.innerHeight} · vv ${window.visualViewport ? Math.round(window.visualViewport.height) : '–'} · doc ${document.documentElement.clientHeight}`,
+    `screen ${screen.width}x${screen.height} · inner ${window.innerWidth}x${window.innerHeight} · vv ${window.visualViewport ? Math.round(window.visualViewport.height) : '–'} · doc ${document.documentElement.clientHeight} · paint ${geo.paintH}`,
     `v${VERSION} · ${THEMES[theme].name}`,
   ].join('\n');
 }
@@ -847,6 +856,9 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
+// the page is a little taller than the viewport (see layout): it must never scroll
+document.addEventListener('touchmove', (e) => { if (!(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
 
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) {

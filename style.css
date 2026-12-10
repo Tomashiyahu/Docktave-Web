@@ -3,7 +3,7 @@
 /* iOS 26 does not draw position:fixed content in the bottom strip of a Home Screen app (where Safari's bar
    would be), but it does draw the page itself there: so every layer is placed in the page, which never scrolls. */
 html, body {
-  margin: 0; height: 100%; overflow: hidden;
+  margin: 0; height: 100%; overflow: visible;
   background: #0b0a18;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   color: #fff;
@@ -25,6 +25,8 @@ body { position: relative; }
   position: absolute; top: 0; left: 0; width: 100vw; height: var(--fullH);
   pointer-events: none;
 }
+/* everything drawn lives in one world the size of the whole screen, clipped to it */
+#world { position: absolute; left: 0; top: 0; width: 100vw; height: var(--fullH); overflow: hidden; z-index: 0; }
 /* the stacking order, explicit (fixed layers used to make it for free) */
 #art { overflow: hidden; z-index: 0; }
 #liquid { z-index: 1; }
@@ -192,7 +194,7 @@ body { position: relative; }
   position: absolute; z-index: 3; left: 14px; top: calc(env(safe-area-inset-top, 0px) + 56px);
   margin: 0; padding: 8px 10px; border-radius: 10px; display: none;
   font: 11px/1.45 ui-monospace, Menlo, monospace; color: rgba(255,255,255,0.85);
-  background: rgba(0,0,0,0.45); pointer-events: none; white-space: pre;
+  background: rgba(0,0,0,0.45); pointer-events: none; white-space: pre-wrap; max-width: calc(100vw - 28px);
 }
 #diag.show { display: block; }
 
