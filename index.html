@@ -30,35 +30,40 @@
 <div id="pane"></div>
 </div>
 
-<div id="hud">
-  <button id="keyPill" class="pill" aria-label="Show what the microphone hears"><span id="micDot" class="dot"></span><span id="keyLabel">Docktave</span></button>
-  <button id="pianoBtn" class="iconbtn" aria-label="Piano sound and volume">
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-      <rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
-      <path d="M8.8 4.5v15M15.2 4.5v15" stroke="currentColor" stroke-width="1.3"/>
-      <rect x="7.1" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/>
-      <rect x="13.5" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/>
-    </svg>
-  </button>
+<!-- the radio: a console at the top, retro dial and modern glass; it changes its look with the scene -->
+<div id="radio" class="radio rt-glass">
+  <div class="r-top">
+    <button id="rDisplay" class="r-display" aria-label="Stations">
+      <span id="rLed" class="r-led"></span>
+      <span class="r-texts"><span id="rName" class="r-name">Docktave Radio</span><span id="rSub" class="r-sub">Tap anywhere to tune in</span></span>
+      <span id="rFreq" class="r-freq">88.1</span>
+    </button>
+    <button id="rPlay" class="r-play" aria-label="Play or pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="i-play" d="M8 5.5v13l11-6.5z" fill="currentColor"/><g class="i-pause" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></g></svg></button>
+  </div>
+  <div class="r-dial">
+    <button id="rPrev" class="r-arrow" aria-label="Previous station"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div id="rScale" class="r-scale"><div id="rStrip" class="r-strip"></div><div class="r-needle"></div></div>
+    <button id="rNext" class="r-arrow" aria-label="Next station"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+  <div class="r-tools">
+    <button id="rMic" class="r-tool" aria-label="Listen to the music around you"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+    <button id="rFiles" class="r-tool" aria-label="Play songs from this phone"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+    <span class="r-grille" aria-hidden="true"></span>
+    <button id="rPiano" class="r-tool" aria-label="Piano sound and volume"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 4.5v15M15.2 4.5v15" stroke="currentColor" stroke-width="1.4"/><rect x="7.1" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/><rect x="13.5" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/></svg></button>
+    <button id="rTheme" class="r-tool" aria-label="Next scene"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 15l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="16" cy="9" r="1.6" fill="currentColor"/></svg></button>
+  </div>
 </div>
 <div id="sourcePanel" class="panel">
-  <div class="seg">
-    <button data-src="radio">Radio</button><button data-src="files">My music</button><button data-src="mic">Microphone</button>
-  </div>
   <div class="sec sec-radio">
     <div id="genres" class="chips"></div>
     <div id="stations" class="list"></div>
   </div>
   <div class="sec sec-files">
-    <button id="pickBtn" class="wide">Choose songs from Files…</button>
+    <button id="pickBtn" class="wide">Choose more songs…</button>
     <div id="fileList" class="list"></div>
   </div>
   <div class="sec sec-mic">
-    <div class="note">Listens to music playing around you. On iPhone, the music of other apps pauses while the microphone is on.</div>
-  </div>
-  <div class="transport">
-    <button id="playBtn" aria-label="Play or pause"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path class="i-play" d="M8 5.5v13l11-6.5z" fill="currentColor"/><g class="i-pause" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></g></svg></button>
-    <button id="nextBtn" aria-label="Next"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 5.5v13l9-6.5zM14 5.5v13l9-6.5z" fill="currentColor" transform="translate(-2 0)"/></svg></button>
+    <div class="note">Listening to the music around you. On iPhone, the music of other apps pauses while the microphone is on. Tap the microphone again to go back to the radio.</div>
   </div>
   <label class="toggle"><input id="diagToggle" type="checkbox"> Show details</label>
 </div>
@@ -72,20 +77,6 @@
 <pre id="diag"></pre>
 
 <div id="veil"></div>
-
-<div id="start">
-  <div class="card">
-    <h1>Docktave</h1>
-    <p>The Dock dances to the music.<br>Touch an icon to play a note in the song’s key, or touch the liquid to stir it.<br>Swipe with two fingers, or in from the edge, to change the scene.</p>
-    <div id="startChoices">
-      <button data-start="radio" class="primary">Play radio</button>
-      <button data-start="files">My songs</button>
-      <button data-start="mic">Use the microphone</button>
-    </div>
-    <p class="small">Radio and your songs play right here, and Docktave hears them directly. The microphone is for music around you; it is only listened to, on this phone.</p>
-    <p id="hint" class="small"></p>
-  </div>
-</div>
 
 <script type="module" src="app.js"></script>
 </body>

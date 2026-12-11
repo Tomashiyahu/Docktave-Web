@@ -4,9 +4,10 @@
 import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
+import { World3D } from './world3d.js';
 import { RadioStream, FilePlayer, STATIONS, GENRES, searchStations, nowPlaying } from './music.js';
 
-export const VERSION = '0.6';
+export const VERSION = '0.7';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -105,13 +106,14 @@ class Tile {
 const $ = (id) => document.getElementById(id);
 const els = {
   art: $('art'), liquid: $('liquid'), stage: $('stage'), glass: $('glass'), icons: $('icons'), shadows: $('shadows'),
-  pane: $('pane'), start: $('start'), hint: $('hint'),
-  keyPill: $('keyPill'), keyLabel: $('keyLabel'), micDot: $('micDot'),
-  pianoBtn: $('pianoBtn'), panel: $('panel'), soundList: $('soundList'), volume: $('volume'),
+  pane: $('pane'),
+  panel: $('panel'), soundList: $('soundList'), volume: $('volume'),
   toast: $('toast'), safe: $('safeProbe'), diag: $('diag'),
   sourcePanel: $('sourcePanel'), stations: $('stations'), genres: $('genres'), fileList: $('fileList'),
-  playBtn: $('playBtn'), nextBtn: $('nextBtn'), pickBtn: $('pickBtn'), diagToggle: $('diagToggle'), filePick: $('filePick'),
-  startChoices: $('startChoices'),
+  pickBtn: $('pickBtn'), diagToggle: $('diagToggle'), filePick: $('filePick'),
+  radio: $('radio'), rDisplay: $('rDisplay'), rLed: $('rLed'), rName: $('rName'), rSub: $('rSub'), rFreq: $('rFreq'),
+  rPlay: $('rPlay'), rPrev: $('rPrev'), rNext: $('rNext'), rScale: $('rScale'), rStrip: $('rStrip'), rDial: document.querySelector('.r-dial'),
+  rMic: $('rMic'), rFiles: $('rFiles'), rPiano: $('rPiano'), rTheme: $('rTheme'),
 };
 
 const fluid = new FluidView(els.liquid);
@@ -140,6 +142,15 @@ try { theme = Math.min(THEMES.length - 1, Math.max(0, parseInt(localStorage.getI
 const artLayers = THEMES.map((th) => { const d = document.createElement('div'); d.className = `layer art-${th.id}`; els.art.appendChild(d); return d; });
 const skinLayers = THEMES.map((th) => { const d = document.createElement('div'); d.className = `skin skin-${th.id}`; els.glass.appendChild(d); return d; });
 let trans = null;         // a theme change in progress (the glass pane)
+// The realistic themes are 3D worlds, each on its own canvas in its scene layer (null: not 3D, or no WebGL2).
+const worlds = THEMES.map((th, i) => {
+  if (!th.is3D) return null;
+  const c = document.createElement('canvas');
+  c.className = 'scene3d';
+  const w = new World3D(c, th.is3D);
+  return w.ok ? w : null;
+});
+const is3D = (i) => !!worlds[i];
 let builtFor = '';
 
 // ---------------------------------------------------------------- layout
@@ -205,7 +216,9 @@ function layout() {
   const glassLeft = (W - glassW) / 2;
   const glassBottom = Math.max(safeB, landscape ? 8 : 20) + (landscape ? 8 : 10);
   const restBottom = glassBottom + (glassH - icon) / 2;
-  const hudBottom = safeT + 64;
+  const rb = els.radio.getBoundingClientRect().bottom;
+  document.documentElement.style.setProperty('--radioBottom', `${rb}px`);
+  const hudBottom = rb + 8;
   const ceiling = Math.max(120, H - restBottom - icon - Physics.topMargin - hudBottom);
   S = Math.min(1.15, Math.max(0.4, ceiling / MAC_CEILING));
   geo = { W, H, count, cell, pad, icon, glassW, glassH, glassLeft, glassBottom, restBottom, ceiling,
@@ -220,15 +233,24 @@ function layout() {
   if (sig !== builtFor) {
     builtFor = sig;
     THEMES.forEach((th, i) => {
+      if (is3D(i)) {
+        const live = th.art(W, paintH).live || '';
+        artLayers[i].innerHTML = live;
+        artLayers[i].prepend(worlds[i].e.canvas);
+        skinLayers[i].innerHTML = '';
+        return;
+      }
       const art = th.art(W, paintH);
       // a static scene is drawn once, as an image (its filters are not run again every frame); what moves
       // stays live on top of it
       artLayers[i].innerHTML = typeof art === 'string' ? art
         : `<img class="scene" alt="" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(art.scene)}">${art.live || ''}`;
-      skinLayers[i].innerHTML = th.skin(glassW, glassH, geo.radius);
+      if (!is3D(i)) skinLayers[i].innerHTML = th.skin(glassW, glassH, geo.radius);
     });
   }
 
+  // the 3D worlds: the row of stacks or wheels stands where the Dock's icons rest
+  worlds.forEach((w) => { if (w) w.build(count, W, paintH, (geo.restTop + icon * 0.92) / paintH - (w.kind === 'skate' ? 0.05 : 0.01)); });
   if (tiles.length !== count) {
     for (const t of tiles) { t.el.remove(); t.shadow.remove(); }
     tiles = Array.from({ length: count }, (_, i) => new Tile(i));
@@ -236,7 +258,7 @@ function layout() {
     keyNotes = KeyFinder.notes(key ? key.tonic : 0, key ? key.minor : false, count);
   }
   tiles.forEach((t, i) => {
-    t.x = glassLeft + pad + cell * (i + 0.5);
+    t.x = t.x2D = glassLeft + pad + cell * (i + 0.5);
     t.ceiling = ceiling;
     for (const e of [t.el, t.shadow]) {
       e.style.left = `${t.x - icon / 2}px`;
@@ -262,6 +284,9 @@ function setSkin(t, i, hop) {
       t.squash = 0.16; t.squashV = -6;
     }
   }
+  const hidden = is3D(i);
+  t.el.style.visibility = hidden ? 'hidden' : '';
+  t.shadow.style.visibility = hidden ? 'hidden' : '';
   t.el.classList.toggle('round', th.round);
   t.shadow.style.borderRadius = th.round ? '50%' : `${geo.icon * 0.22}px`;
   t.shadow.classList.toggle('contact', th.round);    // round things leave a soft shadow where they touch
@@ -277,6 +302,7 @@ function showTheme() {
       if (!trans) { l.style.clipPath = ''; l.style.transform = ''; l.style.setProperty('--dim', '0'); }
     }
   });
+  setRadioLook(theme);
   const base = THEMES[trans ? trans.to : theme].base;
   document.documentElement.style.background = THEMES[theme].band;
   const meta = document.querySelector('meta[name=theme-color]');
@@ -348,6 +374,7 @@ function updateTransition(dt) {
   for (const t of tiles) setSkin(t, (dir < 0 ? t.x > edge : t.x < edge) ? trans.to : trans.from, true);
   fluid.setLook(THEMES[trans.from], THEMES[trans.to], smooth(p));
   document.documentElement.style.background = THEMES[p > 0.5 ? trans.to : trans.from].band;
+  setRadioLook(p > 0.5 ? trans.to : trans.from);
 }
 
 let toastTimer = 0;
@@ -510,7 +537,14 @@ function stepPhysics(t0, dt) {
 }
 
 function render(dt) {
+  const tm = now();
+  worlds.forEach((w, i) => {
+    if (!w || !(theme === i || (trans && trans.to === i))) return;
+    w.render(tm, tiles, S);
+  });
   for (const t of tiles) {
+    const w = t.skin >= 0 && worlds[t.skin];
+    if (w && w.rects[t.index]) t.x = w.rects[t.index].x; else t.x = t.x2D;
     const sq = t.squash;
     t.el.style.transform = `translate3d(0, ${-t.y.toFixed(2)}px, 0) scale(${(1 + sq).toFixed(4)}, ${(1 - sq).toFixed(4)})`;
     t.shadow.style.opacity = (Physics.shadowAlpha * smooth(t.y / (24 * S))).toFixed(3);
@@ -521,16 +555,13 @@ function render(dt) {
       t.img.style.transform = `rotate(${t.angle.toFixed(1)}deg)`;
     } else if (t.img.style.transform) t.img.style.transform = '';
     // a flying icon drags the liquid with it
-    if (running && Math.abs(t.vy) > 150 * S) fluid.wake(t.x, geo.restTop + geo.icon / 2 - t.y, 0, -t.vy);
+    if (running && Math.abs(t.vy) > 150 * S) {
+      const r = w && w.rects[t.index];
+      fluid.wake(t.x, r ? (r.top + r.bottom) / 2 : geo.restTop + geo.icon / 2 - t.y, 0, -t.vy);
+    }
   }
   const pulse = artLayers[0].querySelector('.pulse');
   if (pulse) pulse.style.opacity = (0.25 + 0.75 * Math.min(1, fluid.state.level * 1.4)).toFixed(3);
-  // the dot shows what the microphone hears
-  if (micOn && now() - frameAt < 0.3 && frame.inputDb !== undefined) {
-    const lit = clamp01((frame.inputDb + 70) / 45);
-    els.micDot.style.transform = `scale(${(1 + 0.6 * lit).toFixed(3)})`;
-    els.micDot.style.opacity = (0.45 + 0.55 * lit).toFixed(3);
-  }
   if (++diagTick % 10 === 0) updateDiag();
 }
 let diagTick = 0;
@@ -541,6 +572,14 @@ function tileAt(x, y) {
   const top = geo.glassTop - 14;
   const bottom = geo.glassTop + geo.glassH + 14;
   for (const t of tiles) {
+    const w = t.skin >= 0 && worlds[t.skin];
+    if (w && w.rects[t.index]) {
+      const r = w.rects[t.index];
+      if (Math.abs(x - r.x) > r.half) continue;
+      if (y >= r.top - 12 && y <= r.bottom + 12) return t;                 // the stack (or wheel), wherever it is
+      if (y >= r.restY - r.half * 1.6 && y <= r.restY + r.half * 1.5) return t;   // its place in the row (and the board or deck under it)
+      continue;
+    }
     const half = geo.cell / 2;
     if (x < t.x - half || x >= t.x + half) continue;
     if (y >= top && y <= bottom) return t;                       // its place on the Dock
@@ -612,11 +651,10 @@ function onDown(e) {
   e.preventDefault();
   const tm = now();
   const f = { x: e.clientX, y: e.clientY, t: tm, x0: e.clientX, y0: e.clientY, t0: tm, hue: Math.random(), moved: false, mode: 'stir' };
-  if (!trans && (e.clientX < EDGE || e.clientX > geo.W - EDGE)) f.mode = 'edge';
   fingers.set(e.pointerId, f);
   if (f.mode === 'stir') fluid.touchDown(f.x, f.y, f.hue);
   const stirring = [...fingers.entries()].filter(([, g]) => g.mode === 'stir').map(([id]) => id);
-  if (stirring.length === 2 && !trans) {
+  if (false) {
     const c = centroid(stirring);
     twoFinger = { ids: stirring, cx0: c.x, cy0: c.y, active: false };
   }
@@ -945,8 +983,6 @@ function buildSourcePanel() {
     c.addEventListener('click', () => showGenre(g === 'featured' ? null : g));
     els.genres.appendChild(c);
   }
-  els.playBtn.addEventListener('click', togglePlay);
-  els.nextBtn.addEventListener('click', nextItem);
   els.pickBtn.addEventListener('click', () => els.filePick.click());
   els.diagToggle.addEventListener('change', () => {
     showDiag = els.diagToggle.checked;
@@ -957,7 +993,7 @@ function buildSourcePanel() {
     const list = [...els.filePick.files];
     els.filePick.value = '';
     if (!list.length) return;
-    if (!running) { await start('files', list); return; }
+    if (!audioStarted) { await start('files', list); return; }
     await ensureAudio('playback');
     files.setFiles(list);
     await useSource('files', { index: 0 });
@@ -1010,35 +1046,13 @@ function updateSourcePanel() {
   });
   const playing = source === 'radio' ? !(stationState === 'paused' || stationState.startsWith('error'))
     : source === 'files' ? !!(files && files.playing) : micOn;
-  els.playBtn.classList.toggle('playing', playing);
-  els.nextBtn.style.visibility = source === 'mic' ? 'hidden' : '';
 }
 function closeSourcePanel() { els.sourcePanel.classList.remove('open'); }
 
 // ---------------------------------------------------------------- HUD and the piano panel
 
 let showDiag = false;
-function updateHud() {
-  const k = key ? KeyFinder.name(key) : null;
-  let label = 'Docktave', live = false;
-  const hearing = now() - frameAt < 0.5 && frame && !frame.silent;
-  if (source === 'mic') {
-    const track = micStream && micStream.getAudioTracks()[0];
-    live = micOn && track && track.readyState === 'live' && !track.muted;
-    label = !micOn ? 'Microphone off' : !live ? 'Microphone paused' : (k || 'Listening…');
-  } else if (source === 'radio' && station) {
-    live = stationState === 'playing' || stationState === 'via-mic';
-    label = stationState === 'playing' ? (songTitle || station.name)
-      : stationState === 'via-mic' ? `${songTitle || station.name} · mic`
-      : stationState === 'paused' ? `${station.name} · paused`
-      : stationState.startsWith('error') ? radioWords(stationState.slice(6)) : 'Tuning in…';
-  } else if (source === 'files') {
-    live = !!(files && files.playing);
-    label = fileState === 'loading' ? 'Loading…' : files && files.name ? files.name : 'Choose songs';
-  }
-  els.micDot.className = live && (hearing || source === 'mic') ? 'dot on' : 'dot off';
-  els.keyLabel.textContent = label;
-}
+function updateHud() { updateRadio(); }
 function updateDiag() {
   if (!showDiag) return;
   const f = frame, ok = now() - frameAt < 0.3;
@@ -1080,6 +1094,148 @@ function updatePanel() {
 function closePanel() { els.panel.classList.remove('open'); }
 
 
+// ---------------------------------------------------------------- the radio console
+// No start screen: the radio is the default. iPhone lets a page start sound only from a touch, so the
+// first touch anywhere tunes in (the microphone and songs buttons start their own source instead).
+
+let audioStarted = false;
+const FREQ_MIN = 87.5, FREQ_MAX = 108.0, PX_PER_MHZ = 46;
+const freqOf = (s) => {
+  if (!s) return 88.1;
+  const i = STATIONS.indexOf(s);
+  if (i >= 0) return +(88.1 + i * 2.3).toFixed(1);
+  if (!s.freq) { let h = 0; for (const ch of s.id || s.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; s.freq = +(88 + (h % 195) / 10).toFixed(1); }
+  return s.freq;
+};
+let dialFreq = 88.1, dialDrag = null;
+
+function buildDial() {
+  const strip = els.rStrip;
+  let html = '';
+  for (let f = FREQ_MIN; f <= FREQ_MAX + 0.001; f += 0.2) {
+    const x = (f - FREQ_MIN) * PX_PER_MHZ, whole = Math.abs(f - Math.round(f)) < 0.01;
+    html += `<span class="tick${whole ? ' big' : ''}" style="left:${x.toFixed(1)}px"></span>`;
+    if (whole && Math.round(f) % 2 === 0) html += `<span class="lbl" style="left:${x.toFixed(1)}px">${Math.round(f)}</span>`;
+  }
+  for (const s of STATIONS) html += `<span class="mark" style="left:${((freqOf(s) - FREQ_MIN) * PX_PER_MHZ).toFixed(1)}px"></span>`;
+  strip.style.width = `${(FREQ_MAX - FREQ_MIN) * PX_PER_MHZ}px`;
+  strip.innerHTML = html;
+}
+function setDial(f) {
+  dialFreq = Math.min(FREQ_MAX, Math.max(FREQ_MIN, f));
+  const center = els.rScale.clientWidth / 2;
+  els.rStrip.style.transform = `translate3d(${(center - (dialFreq - FREQ_MIN) * PX_PER_MHZ).toFixed(1)}px, 0, 0)`;
+}
+const nearestStation = (f) => STATIONS.reduce((a, s) => (Math.abs(freqOf(s) - f) < Math.abs(freqOf(a) - f) ? s : a), STATIONS[0]);
+
+async function tuneTo(s) {
+  primePlain(s);                                   // from the touch: the station may start sounding
+  if (!audioStarted) { station = s; await start('radio'); return; }
+  if (source !== 'radio') await useSource('radio', { station: s }); else playStation(s);
+}
+function stepStation(d) {
+  if (source === 'files' && files && files.files.length) { files.playIndex(files.index + d); return; }
+  const list = stationList.length && stationList.includes(station) ? stationList : STATIONS;
+  const i = Math.max(0, list.indexOf(station));
+  tuneTo(list[((i + d) % list.length + list.length) % list.length]);
+}
+
+function updateRadio() {
+  const k = key ? KeyFinder.name(key) : null;
+  let name = 'Docktave Radio', sub = 'Tap anywhere to tune in', freq = freqOf(station || defaultStation()).toFixed(1), led = 'idle', playing = false;
+  if (audioStarted && source === 'radio' && station) {
+    const st = stationState;
+    name = songTitle || station.name;
+    const what = songTitle ? station.name : station.genre;
+    if (st === 'playing' || st === 'via-mic') { led = st === 'via-mic' ? 'mic' : 'on'; playing = true; sub = [what, k, st === 'via-mic' ? 'via microphone' : null].filter(Boolean).join(' · '); }
+    else if (st === 'paused') { led = ''; sub = 'Paused'; }
+    else if (st.startsWith('error')) { led = ''; sub = radioWords(st.slice(6)); }
+    else { led = 'tuning'; sub = 'Tuning in…'; playing = true; }
+    freq = freqOf(station).toFixed(1);
+  } else if (source === 'files') {
+    name = (files && files.name) || 'My songs';
+    const n = files ? files.files.length : 0;
+    playing = !!(files && files.playing);
+    sub = [n ? `Song ${files.index + 1} of ${n}` : 'Choose songs', k].filter(Boolean).join(' · ');
+    freq = '♪'; led = playing ? 'on' : '';
+  } else if (source === 'mic') {
+    const track = micStream && micStream.getAudioTracks()[0];
+    const live = micOn && track && track.readyState === 'live' && !track.muted;
+    name = 'Microphone'; sub = !micOn ? 'Microphone off' : !live ? 'Microphone paused' : (k || 'Listening to the room…');
+    freq = 'MIC'; led = live ? 'mic' : ''; playing = micOn;
+  }
+  els.rName.textContent = name;
+  els.rSub.textContent = sub;
+  els.rFreq.textContent = freq;
+  els.rLed.className = 'r-led' + (led ? ` ${led}` : '');
+  els.rPlay.classList.toggle('playing', playing);
+  els.rPlay.classList.toggle('idle', !audioStarted);
+  els.rMic.classList.toggle('on', source === 'mic');
+  els.rFiles.classList.toggle('on', source === 'files');
+  els.rDial.classList.toggle('dim', audioStarted && source !== 'radio');
+  if (!dialDrag && (source === 'radio' || !audioStarted)) setDial(freqOf(station || defaultStation()));
+}
+function setRadioLook(i) {
+  els.radio.className = `radio rt-${THEMES[i].id}`;
+}
+
+/// The scene button: the glass sweeps across by itself.
+function nextScene() {
+  if (trans) return;
+  beginTrans(-1);
+  endTrans(true);
+}
+
+function wireRadio() {
+  buildDial();
+  els.rDisplay.addEventListener('click', () => { closePanel(); updateSourcePanel(); els.sourcePanel.classList.toggle('open'); });
+  els.rPlay.addEventListener('click', () => { if (!audioStarted) { primePlain(defaultStation()); start('radio'); } else togglePlay(); });
+  els.rPrev.addEventListener('click', () => stepStation(-1));
+  els.rNext.addEventListener('click', () => stepStation(1));
+  els.rMic.addEventListener('click', async () => {
+    if (source === 'mic') { await tuneTo(defaultStation()); return; }
+    if (!audioStarted) await start('mic'); else await useSource('mic');
+    setTimeout(() => restoreViewport(), 700);       // the permission prompt may have shrunk the viewport
+  });
+  els.rFiles.addEventListener('click', () => els.filePick.click());
+  els.rPiano.addEventListener('click', () => { closeSourcePanel(); updatePanel(); els.panel.classList.toggle('open'); });
+  els.rTheme.addEventListener('click', nextScene);
+  // the dial: drag to tune; let go and it settles on the nearest station
+  els.rScale.addEventListener('pointerdown', (e) => {
+    dialDrag = { id: e.pointerId, x0: e.clientX, f0: dialFreq };
+    els.rStrip.classList.add('dragging');
+    els.rScale.setPointerCapture(e.pointerId);
+  });
+  els.rScale.addEventListener('pointermove', (e) => {
+    if (!dialDrag || dialDrag.id !== e.pointerId) return;
+    setDial(dialDrag.f0 - (e.clientX - dialDrag.x0) / PX_PER_MHZ);
+    const s = nearestStation(dialFreq);
+    els.rFreq.textContent = dialFreq.toFixed(1);
+    if (Math.abs(freqOf(s) - dialFreq) < 0.6) els.rName.textContent = s.name;
+  });
+  const endDrag = (e) => {
+    if (!dialDrag || dialDrag.id !== e.pointerId) return;
+    const moved = Math.abs(e.clientX - dialDrag.x0) > 4;
+    dialDrag = null;
+    els.rStrip.classList.remove('dragging');
+    const s = moved ? nearestStation(dialFreq) : (station || defaultStation());
+    if (moved || !audioStarted || source !== 'radio') tuneTo(s); else updateRadio();
+  };
+  els.rScale.addEventListener('pointerup', endDrag);
+  els.rScale.addEventListener('pointercancel', endDrag);
+  // the first touch anywhere else tunes in
+  const firstTouch = (e) => {
+    if (audioStarted) return;
+    if (e.target.closest && e.target.closest('#rMic, #rFiles, #rPiano, #rTheme, #rScale, #rPlay, .panel, input')) return;
+    primePlain(defaultStation());
+    start('radio');
+  };
+  window.addEventListener('touchend', firstTouch, true);
+  window.addEventListener('pointerup', firstTouch, true);
+  updateRadio();
+}
+
+
 // ---------------------------------------------------------------- loop
 
 let lastT = now();
@@ -1099,33 +1255,25 @@ function loop() {
 // ---------------------------------------------------------------- start
 
 async function start(kind, fileList) {
-  els.startChoices.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  if (audioStarted) return;
+  audioStarted = true;
   await ensureAudio(kind === 'mic' ? 'play-and-record' : 'playback');
   if (kind === 'files' && fileList) files.setFiles(fileList);
   await useSource(kind);
   keepAwake();
-  // the permission prompts may have shrunk the viewport: measure again while the start card still covers
+  // a permission prompt may have shrunk the viewport: measure it again (under a soft veil, only if so)
   await new Promise((r) => setTimeout(r, 160));
-  await restoreViewport(false);
-  els.start.classList.add('gone');
+  await restoreViewport(true);
   setTimeout(() => restoreViewport(), 900);
-  running = true;
   // the start: a wave rises through the liquid and ejects the icons into the dance
   fluid.sweepUp();
   const t0 = now();
   for (const t of tiles) t.ejectAt = t0 + Physics.ejectDelay + 0.02 * t.index;
 }
 
-els.startChoices.querySelectorAll('[data-start]').forEach((b) => b.addEventListener('click', () => {
-  const kind = b.dataset.start;
-  if (kind === 'files') { els.filePick.click(); return; }      // the picker must open from the tap itself
-  if (kind === 'radio') primePlain(defaultStation());          // sound may only start from a tap
-  start(kind);
-}));
-els.keyPill.addEventListener('click', () => { closePanel(); updateSourcePanel(); els.sourcePanel.classList.toggle('open'); });
-els.pianoBtn.addEventListener('click', () => { closeSourcePanel(); updatePanel(); els.panel.classList.toggle('open'); });
 buildPanel();
 buildSourcePanel();
+wireRadio();
 setInterval(() => { measureDelay(); updateHud(); }, 1000);
 window.addEventListener('pointerdown', onDown, { passive: false });
 window.addEventListener('pointermove', onMove);
@@ -1149,25 +1297,28 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
+// A double tap on iPhone zooms or scrolls the page (it is a little taller than the viewport, to paint the
+// bottom strip): the page itself never takes a touch gesture. Buttons and panels keep theirs.
+document.addEventListener('touchstart', (e) => {
+  if (!(e.target.closest && e.target.closest('button, input, label, .panel'))) e.preventDefault();
+}, { passive: false });
+document.addEventListener('dblclick', (e) => e.preventDefault());
+document.addEventListener('gesturestart', (e) => e.preventDefault());
 // the page is a little taller than the viewport (see layout): it must never scroll
 document.addEventListener('touchmove', (e) => { if (!(e.target.closest && e.target.closest('.panel'))) e.preventDefault(); }, { passive: false });
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
-
-const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-if (!standalone && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
-  els.hint.innerHTML = 'For full screen, without Safari’s bars: <b>Share → Add to Home Screen</b>, then open Docktave from the Home Screen.';
-}
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
+running = true;
 layout();
 requestAnimationFrame(loop);
 
 // for testing in a desktop browser
 window.docktave = { get tiles() { return tiles; }, queue, fluid, get frame() { return frame; }, get theme() { return theme; },
-  get trans() { return trans; }, feed(f) { frame = f; frameAt = now(); },
+  get trans() { return trans; }, get worlds() { return worlds; }, tileAt: (x, y) => { const t = tileAt(x, y); return t ? t.index : -1; }, feed(f) { frame = f; frameAt = now(); },
   beat(kind, strength = 0.8) { const t = now(); queue.push({ t, kind, strength }); lastBeatAt = t; },
   playUrl(url) { return useSource('radio', { station: { id: 'test', name: 'Test', genre: '', url } }); },
   get radio() { return radio; }, get source() { return source; } };

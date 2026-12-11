@@ -35,6 +35,7 @@ body { position: relative; }
 #art .layer { position: absolute; inset: 0; overflow: hidden; }
 #art .scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 img.scene { object-fit: fill; -webkit-user-drag: none; }
+canvas.scene3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 #liquid { display: block; }
 
 /* ---- Glass: soft lights drifting ---- */
@@ -277,3 +278,119 @@ img.scene { object-fit: fill; -webkit-user-drag: none; }
 }
 #startChoices button.primary { background: linear-gradient(135deg, #7b5cff, #ff4f8b); box-shadow: 0 6px 20px rgba(123,92,255,0.45); }
 #startChoices button:disabled { opacity: 0.6; }
+
+/* ======================================================================================================
+   The radio console. Shared shape: a display (status light, station, frequency), a play button, a tuning
+   dial with a needle, and small tools (microphone, songs, piano, scene) around a speaker grille.
+   Three looks: rt-glass, rt-pier (vintage wood and brass), rt-skate (neon boombox). */
+:root { --radioBottom: 160px; }
+.radio {
+  position: absolute; z-index: 4; left: 10px; right: 10px; top: calc(env(safe-area-inset-top, 0px) + 6px);
+  max-width: 520px; margin: 0 auto;
+  display: grid; gap: 7px; padding: 10px 10px 8px; border-radius: 24px;
+  transition: background 0.5s ease, box-shadow 0.5s ease, color 0.5s ease;
+  color: #fff; -webkit-user-select: none; user-select: none;
+}
+.radio button { font-family: inherit; border: 0; padding: 0; color: inherit; background: none; }
+.r-top { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: stretch; }
+.r-display {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 9px;
+  min-height: 48px; padding: 6px 12px; border-radius: 14px; text-align: left; overflow: hidden;
+}
+.r-led { width: 8px; height: 8px; border-radius: 50%; background: #555; transition: background 0.3s, box-shadow 0.3s; }
+.r-led.on { background: #4cd964; box-shadow: 0 0 8px #4cd964; }
+.r-led.tuning { background: #ffb020; box-shadow: 0 0 8px #ffb020; animation: blink 1s ease-in-out infinite; }
+.r-led.mic { background: #ff3b30; box-shadow: 0 0 8px #ff3b30; }
+.r-led.idle { animation: blink 1.6s ease-in-out infinite; background: #ffb020; }
+@keyframes blink { 50% { opacity: 0.35; } }
+.r-texts { display: grid; min-width: 0; }
+.r-name { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.r-sub { font-size: 12px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.r-freq { font: 600 20px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: -0.5px; font-variant-numeric: tabular-nums; }
+.r-play { width: 48px; border-radius: 14px; display: grid; place-items: center; }
+.r-play .i-pause { display: none; }
+.r-play.playing .i-pause { display: inline; }
+.r-play.playing .i-play { display: none; }
+.r-play.idle { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.06); } }
+.r-dial { display: grid; grid-template-columns: 30px 1fr 30px; align-items: center; gap: 4px; transition: opacity 0.3s; }
+.r-dial.dim { opacity: 0.35; }
+.r-arrow { height: 30px; border-radius: 15px; display: grid; place-items: center; }
+.r-scale { position: relative; height: 30px; border-radius: 8px; overflow: hidden; touch-action: none; cursor: grab; }
+.r-strip { position: absolute; top: 0; bottom: 0; left: 0; will-change: transform; transition: transform 0.45s cubic-bezier(.2,.8,.2,1); }
+.r-strip.dragging { transition: none; }
+.r-strip .tick { position: absolute; bottom: 0; width: 1px; height: 7px; }
+.r-strip .tick.big { height: 12px; width: 1.5px; }
+.r-strip .lbl { position: absolute; top: 2px; transform: translateX(-50%); font: 600 9px/1 ui-monospace, Menlo, monospace; opacity: 0.8; }
+.r-strip .mark { position: absolute; bottom: 13px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; }
+.r-needle { position: absolute; left: 50%; top: 2px; bottom: 2px; width: 2px; margin-left: -1px; border-radius: 1px; }
+.r-tools { display: grid; grid-template-columns: auto auto 1fr auto auto; gap: 8px; align-items: center; }
+.r-tool { width: 32px; height: 32px; border-radius: 16px; display: grid; place-items: center; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
+.r-tool.on { color: #fff; }
+.r-grille { height: 14px; border-radius: 7px; opacity: 0.5;
+  background-image: radial-gradient(circle, currentColor 1px, transparent 1.5px); background-size: 6px 6px; background-position: center; }
+
+/* -- Glass -- */
+.rt-glass {
+  background: rgba(255,255,255,0.09);
+  -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.4), inset 0 0 0 0.5px rgba(255,255,255,0.3), 0 10px 30px rgba(0,0,0,0.25);
+}
+.rt-glass .r-display { background: rgba(0,0,0,0.22); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.15); }
+.rt-glass .r-freq { color: #ffd9a0; text-shadow: 0 0 8px rgba(255,180,90,0.6); }
+.rt-glass .r-play, .rt-glass .r-arrow, .rt-glass .r-tool { background: rgba(255,255,255,0.12); }
+.rt-glass .r-tool.on { background: rgba(255,59,48,0.75); }
+.rt-glass .r-scale { background: rgba(0,0,0,0.18); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.15); }
+.rt-glass .tick, .rt-glass .lbl { background: rgba(255,255,255,0.55); color: #fff; }
+.rt-glass .lbl { background: none; }
+.rt-glass .mark { background: #ffb86b; box-shadow: 0 0 6px #ffb86b; }
+.rt-glass .r-needle { background: #ff4f6e; box-shadow: 0 0 6px #ff4f6e; }
+
+/* -- Sunset Pier: a vintage wooden radio, cream dial, brass -- */
+.rt-pier {
+  color: #2e1f12;
+  background:
+    repeating-linear-gradient(92deg, rgba(0,0,0,0.06) 0 2px, transparent 2px 7px, rgba(255,255,255,0.04) 7px 9px, transparent 9px 15px),
+    linear-gradient(180deg, #8b5a36, #6a4026);
+  box-shadow: inset 0 1px 0 rgba(255,220,170,0.45), inset 0 -2px 0 rgba(0,0,0,0.3), 0 10px 30px rgba(30,10,0,0.45);
+}
+.rt-pier .r-display { background: linear-gradient(180deg, #f6ead0, #e8d6b0); box-shadow: inset 0 2px 6px rgba(80,40,10,0.35), 0 0 0 2px #c9a25a; }
+.rt-pier .r-name { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+.rt-pier .r-freq { color: #8a2a12; }
+.rt-pier .r-play, .rt-pier .r-arrow, .rt-pier .r-tool {
+  background: radial-gradient(circle at 35% 30%, #ffe9a8, #d0a44a 45%, #8e6522); color: #3a2410;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.35), inset 0 -1px 0 rgba(0,0,0,0.25);
+}
+.rt-pier .r-tool.on { background: radial-gradient(circle at 35% 30%, #ffb4a0, #d3462a 50%, #7a1d0c); color: #fff; }
+.rt-pier .r-scale { background: linear-gradient(180deg, #f3e4c2, #e2cc9c); box-shadow: inset 0 2px 5px rgba(80,40,10,0.35), 0 0 0 2px #c9a25a; }
+.rt-pier .tick { background: #4a3018; }
+.rt-pier .lbl { color: #4a3018; }
+.rt-pier .mark { background: #b8401c; }
+.rt-pier .r-needle { background: #c0281a; }
+.rt-pier .r-grille { color: #2e1a0c; opacity: 0.6; }
+.rt-pier .r-led.on { background: #ffb347; box-shadow: 0 0 8px #ffb347; }
+
+/* -- Night Skatepark: a neon boombox -- */
+.rt-skate {
+  color: #e9e6f5;
+  background: linear-gradient(180deg, #1b1923, #121018);
+  box-shadow: inset 0 0 0 2px #2c2938, inset 0 1px 0 rgba(255,255,255,0.12), 0 10px 30px rgba(0,0,0,0.5);
+}
+.rt-skate .r-display { background: #0b120b; box-shadow: inset 0 0 0 1px #233b23, inset 0 0 18px rgba(120,255,80,0.08); color: #b6ff3a; }
+.rt-skate .r-name, .rt-skate .r-sub { font-family: ui-monospace, "SF Mono", Menlo, monospace; text-shadow: 0 0 6px rgba(182,255,58,0.55); }
+.rt-skate .r-name { font-size: 15px; }
+.rt-skate .r-freq { color: #b6ff3a; text-shadow: 0 0 8px rgba(182,255,58,0.7); }
+.rt-skate .r-play, .rt-skate .r-arrow, .rt-skate .r-tool { background: #24212e; box-shadow: inset 0 0 0 1px #3a3648; color: #00e5ff; }
+.rt-skate .r-play { color: #ff3d7f; }
+.rt-skate .r-tool.on { background: #ff3d7f; color: #fff; box-shadow: 0 0 12px #ff3d7f; }
+.rt-skate .r-scale { background: #0d0c12; box-shadow: inset 0 0 0 1px #2c2938; }
+.rt-skate .tick { background: #00e5ff; opacity: 0.7; }
+.rt-skate .lbl { color: #00e5ff; }
+.rt-skate .mark { background: #ff3d7f; box-shadow: 0 0 6px #ff3d7f; }
+.rt-skate .r-needle { background: #c6ff00; box-shadow: 0 0 8px #c6ff00; }
+.rt-skate .r-grille { color: #8a85a8; }
+
+/* the panels open under the radio */
+#sourcePanel { top: calc(var(--radioBottom) + 8px); left: 12px; }
+#panel { top: calc(var(--radioBottom) + 8px); }
+#diag { top: calc(var(--radioBottom) + 8px); }
