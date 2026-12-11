@@ -48,9 +48,16 @@
   <div class="r-tools">
     <button id="rMic" class="r-tool" aria-label="Listen to the music around you"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
     <button id="rFiles" class="r-tool" aria-label="Play songs from this phone"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-    <span class="r-grille" aria-hidden="true"></span>
-    <button id="rPiano" class="r-tool" aria-label="Piano sound and volume"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 4.5v15M15.2 4.5v15" stroke="currentColor" stroke-width="1.4"/><rect x="7.1" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/><rect x="13.5" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/></svg></button>
-    <button id="rTheme" class="r-tool" aria-label="Next scene"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 15l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="16" cy="9" r="1.6" fill="currentColor"/></svg></button>
+    <div id="rScene" class="r-pick" role="group" aria-label="Scene — swipe to change">
+      <button class="r-pk-arrow" data-d="-1" aria-label="Previous scene">‹</button>
+      <button class="r-pk-label" aria-label="Scene"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 15l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="16" cy="9" r="1.6" fill="currentColor"/></svg><span class="r-pk-text" aria-live="polite"></span></button>
+      <button class="r-pk-arrow" data-d="1" aria-label="Next scene">›</button>
+    </div>
+    <div id="rSound" class="r-pick" role="group" aria-label="Piano sound — swipe to change">
+      <button class="r-pk-arrow" data-d="-1" aria-label="Previous piano sound">‹</button>
+      <button class="r-pk-label" aria-label="Piano sound and volume"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.8 4.5v15M15.2 4.5v15" stroke="currentColor" stroke-width="1.4"/><rect x="7.1" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/><rect x="13.5" y="4.5" width="3.4" height="8.5" rx="0.8" fill="currentColor"/></svg><span class="r-pk-text" aria-live="polite"></span></button>
+      <button class="r-pk-arrow" data-d="1" aria-label="Next piano sound">›</button>
+    </div>
   </div>
 </div>
 <div id="sourcePanel" class="panel">

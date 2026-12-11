@@ -16,9 +16,38 @@ export const STATIONS = [
   { id: 'u80s', name: 'Underground 80s', genre: '80s new wave · synthpop', url: 'https://ice1.somafm.com/u80s-128-mp3', soma: 'u80s' },
   { id: 'fluid', name: 'Fluid', genre: 'Instrumental hip hop', url: 'https://ice1.somafm.com/fluid-128-mp3', soma: 'fluid' },
   { id: 'secretagent', name: 'Secret Agent', genre: 'Lounge · spy jazz', url: 'https://ice1.somafm.com/secretagent-128-mp3', soma: 'secretagent' },
-  { id: 'metal', name: 'Metal Detector', genre: 'Metal', url: 'https://ice1.somafm.com/metal-128-mp3', soma: 'metal' },
   { id: 'rp', name: 'Radio Paradise', genre: 'Eclectic rock · pop', url: 'https://stream.radioparadise.com/mp3-128' },
+  // metal, from around the world
+  { id: 'metal', name: 'Metal Detector', genre: 'Metal · SomaFM, San Francisco', url: 'https://ice1.somafm.com/metal-128-mp3', soma: 'metal', group: 'metal' },
+  { id: 'bobmetal', name: 'RADIO BOB! Metal', genre: 'Metal · Germany', url: 'https://streams.radiobob.de/bob-metal/mp3-192/streams.radiobob.de/', group: 'metal' },
+  { id: 'bobwacken', name: 'BOB! Wacken', genre: 'Heavy metal · Wacken Open Air', url: 'https://streams.radiobob.de/bob-wacken/mp3-192/streams.radiobob.de/', group: 'metal' },
+  // Israel
+  { id: 'glglz', name: 'Galgalatz', genre: 'גלגלצ · hits', url: 'https://glzwizzlv.bynetcdn.com/glglz_mp3?awCollectionId=misc&awEpisodeId=glglz', group: 'israel' },
+  { id: 'glz', name: 'Galei Tzahal', genre: 'גלי צה״ל', url: 'https://glzwizzlv.bynetcdn.com/glz_mp3?awCollectionId=misc&awEpisodeId=glz', group: 'israel' },
+  { id: 'kan88', name: 'Kan 88', genre: 'כאן 88 · rock · alternative', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/KAN_88.mp3', group: 'israel' },
+  { id: 'kangimel', name: 'Kan Gimel', genre: 'כאן גימל · Israeli music', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/KAN_GIMMEL.mp3', group: 'israel' },
+  { id: 'kanbet', name: 'Kan Bet', genre: 'כאן ב · news · talk', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/KAN_BET.mp3', group: 'israel' },
+  { id: 'kanmusica', name: 'Kan Kol HaMusica', genre: 'כאן קול המוסיקה · classical', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/KAN_KOL_HAMUSICA.mp3', group: 'israel' },
+  { id: 'eco99', name: 'Eco 99FM', genre: 'אקו 99 · pop', url: 'https://eco-live.mediacast.co.il/99fm_aac', group: 'israel' },
+  { id: 'fm103', name: '103FM', genre: 'רדיו ללא הפסקה · talk', url: 'https://cdn.cybercdn.live/103FM/Live/icecast.audio', group: 'israel' },
+  { id: 'fm102', name: 'Radio Tel Aviv 102FM', genre: 'רדיו תל אביב', url: 'https://102.livecdn.biz/102fm_aac', group: 'israel' },
+  { id: 'fm100', name: 'Radios 100FM', genre: 'רדיוס 100 · dance · pop', url: 'https://cdn.cybercdn.live/Radios_100FM/Audio/icecast.audio', group: 'israel' },
+  { id: 'nostalgia', name: 'Radios Nostalgia', genre: 'רדיוס נוסטלגיה · oldies', url: 'https://cdna.streamgates.net/radios-audio/Nostalgia_963fm/icecast.audio', group: 'israel' },
+  { id: 'fm94', name: '94FM Galei Israel', genre: 'גלי ישראל', url: 'https://cdn.cybercdn.live/Galei_Israel/Live/icecast.audio', group: 'israel' },
+  { id: 'haifa', name: 'Radio Haifa', genre: 'רדיו חיפה', url: 'https://1075.livecdn.biz/radiohaifa', group: 'israel' },
+  { id: 'jerusalem', name: 'Radio Jerusalem 101', genre: 'רדיו ירושלים', url: 'https://radio.streamgates.net/stream/101fm', group: 'israel' },
+  { id: 'fm90', name: 'Radio 90FM', genre: 'רדיו אמצע הדרך', url: 'https://cdn.cybercdn.live/Emtza_Haderech/Live_Audio/icecast.audio', group: 'israel' },
+  { id: 'kolrega', name: 'Kol Rega', genre: 'קול רגע', url: 'https://cdn.cybercdn.live/Kol_Rega/Live_Audio/icecast.audio', group: 'israel' },
+  { id: 'kolplay', name: 'Kol Play', genre: 'קול פליי · music', url: 'https://cdn.cybercdn.live/Kol_Barama/Music/icecast.audio', group: 'israel' },
+  { id: 'zerock', name: 'Ze Rock', genre: 'זה רוק · rock', url: 'https://rocky.kupernet.com/stream', group: 'israel' },
 ];
+
+/// The station lists behind the chips: featured (the world), Israel, metal.
+export const GROUPS = {
+  featured: STATIONS.filter((s) => !s.group),
+  israel: STATIONS.filter((s) => s.group === 'israel'),
+  metal: STATIONS.filter((s) => s.group === 'metal'),
+};
 
 export const GENRES = ['dance', 'house', 'pop', 'rock', 'hiphop', 'techno', 'jazz', 'lofi', 'latin', 'reggae'];
 

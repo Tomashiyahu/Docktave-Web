@@ -5,9 +5,9 @@ import { FluidView } from './fluid.js';
 import { Piano, KeyFinder, SOUNDS } from './piano.js';
 import { THEMES } from './themes.js';
 import { World3D } from './world3d.js';
-import { RadioStream, FilePlayer, STATIONS, GENRES, searchStations, nowPlaying } from './music.js';
+import { RadioStream, FilePlayer, STATIONS, GROUPS, GENRES, searchStations, nowPlaying } from './music.js';
 
-export const VERSION = '0.7';
+export const VERSION = '0.8';
 
 // ---- Tuning values (Docktave 1.59's Physics, in points; scaled to the phone's height by S) ----
 const Physics = {
@@ -113,7 +113,7 @@ const els = {
   pickBtn: $('pickBtn'), diagToggle: $('diagToggle'), filePick: $('filePick'),
   radio: $('radio'), rDisplay: $('rDisplay'), rLed: $('rLed'), rName: $('rName'), rSub: $('rSub'), rFreq: $('rFreq'),
   rPlay: $('rPlay'), rPrev: $('rPrev'), rNext: $('rNext'), rScale: $('rScale'), rStrip: $('rStrip'), rDial: document.querySelector('.r-dial'),
-  rMic: $('rMic'), rFiles: $('rFiles'), rPiano: $('rPiano'), rTheme: $('rTheme'),
+  rMic: $('rMic'), rFiles: $('rFiles'), rScene: $('rScene'), rSound: $('rSound'),
 };
 
 const fluid = new FluidView(els.liquid);
@@ -644,7 +644,7 @@ function finishSwipe(cancelled) {
 
 function onDown(e) {
   if (!running) return;
-  if (e.target.closest && e.target.closest('button, input, .panel')) return;
+  if (e.target.closest && e.target.closest('button, input, .panel, #radio')) return;
   closePanel(); closeSourcePanel();
   const t = tileAt(e.clientX, e.clientY);
   if (t) { e.preventDefault(); press(t, e.pointerId); return; }
@@ -976,7 +976,7 @@ function buildSourcePanel() {
     useSource(b.dataset.src);
   }));
   els.genres.innerHTML = '';
-  for (const g of ['featured', ...GENRES]) {
+  for (const g of ['featured', 'israel', 'metal', ...GENRES.filter((x) => x !== 'metal')]) {
     const c = document.createElement('button');
     c.className = 'chip';
     c.textContent = g === 'featured' ? 'Featured' : g[0].toUpperCase() + g.slice(1);
@@ -1003,7 +1003,7 @@ function buildSourcePanel() {
 async function showGenre(g) {
   genreShown = g;
   [...els.genres.children].forEach((c, i) => c.classList.toggle('on', (i === 0 && !g) || c.textContent.toLowerCase() === g));
-  if (!g) { stationList = STATIONS; updateSourcePanel(); return; }
+  if (!g || GROUPS[g]) { stationList = GROUPS[g || 'featured']; updateSourcePanel(); return; }
   stationList = []; els.stations.innerHTML = '<div class="note">Looking for stations…</div>';
   try {
     const found = await searchStations(g);
@@ -1081,6 +1081,7 @@ function buildPanel() {
       piano.choose(i);
       fluid.colorWave(s.color);
       updatePanel();
+      updatePicks();
     });
     els.soundList.appendChild(b);
   });
@@ -1102,8 +1103,8 @@ let audioStarted = false;
 const FREQ_MIN = 87.5, FREQ_MAX = 108.0, PX_PER_MHZ = 46;
 const freqOf = (s) => {
   if (!s) return 88.1;
-  const i = STATIONS.indexOf(s);
-  if (i >= 0) return +(88.1 + i * 2.3).toFixed(1);
+  const i = STATIONS.indexOf(s);       // the stations of the radio, spread evenly over the band
+  if (i >= 0) return +(88.0 + i * (19.6 / Math.max(1, STATIONS.length - 1))).toFixed(1);
   if (!s.freq) { let h = 0; for (const ch of s.id || s.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0; s.freq = +(88 + (h % 195) / 10).toFixed(1); }
   return s.freq;
 };
@@ -1174,21 +1175,108 @@ function updateRadio() {
   els.rFiles.classList.toggle('on', source === 'files');
   els.rDial.classList.toggle('dim', audioStarted && source !== 'radio');
   if (!dialDrag && (source === 'radio' || !audioStarted)) setDial(freqOf(station || defaultStation()));
+  updatePicks();
 }
 function setRadioLook(i) {
   els.radio.className = `radio rt-${THEMES[i].id}`;
 }
 
-/// The scene button: the glass sweeps across by itself.
-function nextScene() {
+/// The scene: the glass sweeps across by itself (from the right for the next scene, from the left for the one before).
+function stepScene(d) {
   if (trans) return;
-  beginTrans(-1);
+  beginTrans(d > 0 ? -1 : 1);
   endTrans(true);
+  setPick(els.rScene, sceneLabel(trans.to), d);
+}
+const nextScene = () => stepScene(1);
+
+// ---- swipe zones: the station display, the scene and the piano sound. Swipe sideways (left = next), or tap
+// the small arrows; each zone is a group of real buttons, so VoiceOver and a keyboard reach them too.
+
+const SCENE_SHORT = { glass: 'Glass', pier: 'Pier', skate: 'Skatepark' };
+const sceneLabel = (i) => SCENE_SHORT[THEMES[i].id] || THEMES[i].name;
+function soundChoice() {
+  if (piano) return piano.choice;
+  try { return Math.min(SOUNDS.length - 1, Math.max(0, parseInt(localStorage.getItem('docktave.sound') || '0', 10) || 0)); } catch (e) { return 0; }
+}
+function setPick(el, text, dir = 0) {
+  const label = el.querySelector('.r-pk-label'), span = label.querySelector('.r-pk-text');
+  if (span.textContent === text) return;
+  span.textContent = text;
+  label.setAttribute('aria-label', el === els.rSound ? `Piano sound: ${text}. Opens sound and volume` : `Scene: ${text}. Tap for the next scene`);
+  if (dir) { label.classList.remove('in-l', 'in-r'); void label.offsetWidth; label.classList.add(dir > 0 ? 'in-l' : 'in-r'); }
+}
+function updatePicks() {
+  setPick(els.rScene, sceneLabel(trans ? trans.to : theme));
+  setPick(els.rSound, SOUNDS[soundChoice()].name);
+}
+
+/// A new piano sound, shown off at once: each change plays the next note up the dock, in the song's key,
+/// with the icon jumping and the liquid swelling under it, as if a finger had touched it. A pause starts over.
+let demoStep = -1, demoAt = -10, demoSeq = 0;
+async function stepSound(d) {
+  if (!audioStarted) { primePlain(defaultStation()); start('radio'); }
+  for (let i = 0; !piano && i < 40; i++) await new Promise((r) => setTimeout(r, 50));
+  if (!piano) return;
+  const s = piano.step(d);
+  setPick(els.rSound, s.name, d);
+  fluid.colorWave(s.color);
+  updatePanel();
+  if (!tiles.length) return;
+  const t0 = now();
+  demoStep = t0 - demoAt > 2.2 ? 0 : demoStep + 1;
+  demoAt = t0;
+  const t = tiles[demoStep % tiles.length], id = `demo${++demoSeq}`;
+  press(t, id);
+  setTimeout(() => release(id), 420);
+}
+
+function swipeZone(el, { onStep, onTap, slide }) {
+  let g = null, swallowUntil = 0;
+  el.addEventListener('pointerdown', (e) => { g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false }; });
+  el.addEventListener('pointermove', (e) => {
+    if (!g || g.id !== e.pointerId) return;
+    const dx = e.clientX - g.x0;
+    if (!g.moved && Math.abs(dx) > 7) {
+      g.moved = true; el.classList.add('dragging', 'swiping');
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }   // keep the swipe if the finger leaves
+    }
+    if (g.moved && slide) slide.style.transform = `translateX(${(Math.tanh(dx / 90) * 30).toFixed(1)}px)`;
+  });
+  const end = (e, cancel) => {
+    if (!g || g.id !== e.pointerId) return;
+    const dx = e.clientX - g.x0, dy = e.clientY - g.y0, moved = g.moved;
+    g = null;
+    el.classList.remove('dragging', 'swiping');
+    if (slide) slide.style.transform = '';
+    if (moved) swallowUntil = performance.now() + 450;          // a swipe is not also a tap
+    if (!cancel && Math.abs(dx) >= 28 && Math.abs(dx) > Math.abs(dy)) onStep(dx < 0 ? 1 : -1);
+  };
+  el.addEventListener('pointerup', (e) => end(e, false));
+  el.addEventListener('pointercancel', (e) => end(e, true));
+  el.addEventListener('click', (e) => {
+    if (performance.now() < swallowUntil) { e.stopPropagation(); e.preventDefault(); return; }
+    const arrow = e.target.closest && e.target.closest('[data-d]');
+    if (arrow) onStep(+arrow.dataset.d); else onTap(e);
+  });
 }
 
 function wireRadio() {
   buildDial();
-  els.rDisplay.addEventListener('click', () => { closePanel(); updateSourcePanel(); els.sourcePanel.classList.toggle('open'); });
+  swipeZone(els.rDisplay, {
+    slide: els.rDisplay.querySelector('.r-texts'),
+    onStep: (d) => { closePanel(); stepStation(d); },
+    onTap: () => {
+      if (!audioStarted) { primePlain(defaultStation()); start('radio'); }
+      closePanel(); updateSourcePanel(); els.sourcePanel.classList.toggle('open');
+    },
+  });
+  swipeZone(els.rScene, { slide: els.rScene.querySelector('.r-pk-label'), onStep: stepScene, onTap: () => stepScene(1) });
+  swipeZone(els.rSound, {
+    slide: els.rSound.querySelector('.r-pk-label'),
+    onStep: (d) => stepSound(d),
+    onTap: () => { closeSourcePanel(); updatePanel(); els.panel.classList.toggle('open'); },
+  });
   els.rPlay.addEventListener('click', () => { if (!audioStarted) { primePlain(defaultStation()); start('radio'); } else togglePlay(); });
   els.rPrev.addEventListener('click', () => stepStation(-1));
   els.rNext.addEventListener('click', () => stepStation(1));
@@ -1198,8 +1286,6 @@ function wireRadio() {
     setTimeout(() => restoreViewport(), 700);       // the permission prompt may have shrunk the viewport
   });
   els.rFiles.addEventListener('click', () => els.filePick.click());
-  els.rPiano.addEventListener('click', () => { closeSourcePanel(); updatePanel(); els.panel.classList.toggle('open'); });
-  els.rTheme.addEventListener('click', nextScene);
   // the dial: drag to tune; let go and it settles on the nearest station
   els.rScale.addEventListener('pointerdown', (e) => {
     dialDrag = { id: e.pointerId, x0: e.clientX, f0: dialFreq };
@@ -1226,7 +1312,7 @@ function wireRadio() {
   // the first touch anywhere else tunes in
   const firstTouch = (e) => {
     if (audioStarted) return;
-    if (e.target.closest && e.target.closest('#rMic, #rFiles, #rPiano, #rTheme, #rScale, #rPlay, .panel, input')) return;
+    if (e.target.closest && e.target.closest('#rMic, #rFiles, #rScene, #rSound, #rDisplay, #rScale, #rPlay, .panel, input')) return;
     primePlain(defaultStation());
     start('radio');
   };

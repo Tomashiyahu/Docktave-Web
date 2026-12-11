@@ -1,5 +1,5 @@
 // Docktave Web: works offline once opened. Bump VERSION with every release so phones pick up the new files.
-const VERSION = 'docktave-web-0.7';
+const VERSION = 'docktave-web-0.8';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'app.js', 'themes.js', 'music.js', 'engine3d.js', 'world3d.js', 'fluid.js', 'piano.js', 'icons.js', 'analyzer-worklet.js',
